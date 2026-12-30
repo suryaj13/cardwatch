@@ -32,14 +32,18 @@ BANDS = 5
 OUTCOMES = {"fwd_return": +1, "fwd_drawdown": -1, "fwd_swing": -1}   # sign a good score should show
 
 
-def build_panel(daily_by, spikes, calendar, dates, marked, cards, step=7, horizon=30, min_history=45):
+def build_panel(daily_by, spikes, calendar, dates, marked, cards, step=7, horizon=30, min_history=45, scored=None, weights=None):
     """One row per card per rebalance date: scores and components then, outcomes after."""
     cards = normalize_cards(cards)
     key_of = dict(zip(cards["card_id"], cards["game_key"]))
     last = len(dates) - 1
     rows = []
-    for i in range(min_history, last - horizon + 1, step):
-        sc = score_cards(daily_by, spikes, calendar, dates, marked, cards, asof_i=i)
+    if scored is None:
+        scored = [(i, score_cards(daily_by, spikes, calendar, dates, marked, cards, asof_i=i, weights=weights))
+                  for i in range(min_history, last - horizon + 1, step)]
+    for i, sc in scored:
+        if i > last - horizon:
+            continue
         nxt = spikes[(spikes["day_index"] > i) & (spikes["day_index"] <= i + horizon)] if len(spikes) else spikes
         any_spike = set(nxt["card_id"]) if len(nxt) else set()
         manuf = set(nxt[nxt["label"] == "manufactured"]["card_id"]) if len(nxt) else set()
@@ -55,7 +59,7 @@ def build_panel(daily_by, spikes, calendar, dates, marked, cards, step=7, horizo
             shown = np.fmax(g["naive_price"].to_numpy(float), g["low_ask"].to_numpy(float))[i + 1:i + horizon + 1]
             shown = shown[shown == shown]
             row = {"asof_i": i, "asof": str(dates[i]), "card_id": r.card_id, "game_key": key_of.get(r.card_id, "default"),
-                   "grade": r.grade, "overall": r.overall, **{k: getattr(r, k) for k in WEIGHTS},
+                   "grade": r.grade, "overall": r.overall, "event_risk": r.event_risk, **{k: getattr(r, k) for k in WEIGHTS},
                    "clean_price": a, "fwd_return": float(path[-1] / a - 1),
                    "fwd_drawdown": float(max(0.0, 1 - path.min() / a)),
                    "fwd_swing": float(np.abs(np.log(shown / a)).max()) if len(shown) else np.nan,
@@ -175,14 +179,39 @@ def summarize(panel, horizon=30, cost=0.15):
     return out
 
 
-def run_backtest(daily, spikes, calendar, marked, cards, step=7, horizon=30, min_history=45, cost=0.15):
+KEEP = ["asof", "card_id", "game_key", "grade", "overall", *WEIGHTS, "clean_price", "fwd_return", "fwd_drawdown",
+        "fwd_swing", "fwd_spike", "fwd_manufactured"]
+
+
+def run_full(daily, spikes, calendar, marked, cards, alerts=None, step=7, horizon=30, min_history=45, cost=0.15,
+             weights=None, setup_status=None):
+    """Score every check date once, then build the panel, the per-date signals and the simulated trades.
+
+    Returns a dict: summary (with a "trading" section), panel (with component columns, for tuning),
+    trades, signals [(day_index, DataFrame)].
+    """
+    from .signals import evaluate
+    from .trades import simulate, summarize as trade_summary
     dates = np.array(sorted(daily["date"].unique()), dtype=object)
     daily_by = {cid: g.reset_index(drop=True) for cid, g in daily.groupby("card_id", sort=False)}
     if "day" not in marked.columns:
         marked = marked.assign(day=marked["date"].map({d: i for i, d in enumerate(dates)}))
-    panel = build_panel(daily_by, spikes, calendar, dates, marked, cards, step, horizon, min_history)
+    cards = normalize_cards(cards)
+    if alerts is None:
+        alerts = pd.DataFrame(columns=["card_id", "date", "sales", "times_clean"])
+    last = len(dates) - 1
+    scored = [(i, score_cards(daily_by, spikes, calendar, dates, marked, cards, asof_i=i, weights=weights))
+              for i in range(min_history, last + 1, step)]
+    panel = build_panel(daily_by, spikes, calendar, dates, marked, cards, step, horizon, min_history, scored=scored)
     summary = summarize(panel, horizon, cost)
-    summary.update(step_days=step, min_history_days=min_history)
-    keep = ["asof", "card_id", "game_key", "grade", "overall", *WEIGHTS, "clean_price", "fwd_return", "fwd_drawdown",
-            "fwd_swing", "fwd_spike", "fwd_manufactured"]
-    return summary, (panel[keep] if len(panel) else panel)
+    summary.update(step_days=step, min_history_days=min_history, tuned_weights_used=sorted(weights) if weights else [])
+    signals = [(i, evaluate(sc, spikes, alerts, cards, dates, asof_i=i, setup_status=setup_status)) for i, sc in scored]
+    trades, base = simulate(signals, daily_by, dates, dict(zip(cards["card_id"], cards["game_key"])), cost=cost)
+    summary["trading"] = trade_summary(trades, base, cost)
+    return {"summary": summary, "panel": panel, "trades": trades, "signals": signals}
+
+
+def run_backtest(daily, spikes, calendar, marked, cards, step=7, horizon=30, min_history=45, cost=0.15, alerts=None, weights=None):
+    """Convenience wrapper: (summary, slim panel)."""
+    out = run_full(daily, spikes, calendar, marked, cards, alerts, step, horizon, min_history, cost, weights)
+    return out["summary"], (out["panel"][KEEP] if len(out["panel"]) else out["panel"])

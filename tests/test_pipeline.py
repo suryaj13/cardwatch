@@ -423,3 +423,153 @@ def test_backtest_api(multi_db):
     cid = c.get("/cards?limit=1").json()[0]["card_id"]
     rows = c.get(f"/cards/{cid}/backtest").json()
     assert rows and {"asof", "overall", "fwd_return", "fwd_drawdown"} <= set(rows[0])
+
+
+# ---------------- pump score, setups, trades, tuning ----------------
+@pytest.fixture(scope="module")
+def full(multi_result, multi):
+    from cardwatch.backtest import run_full
+    return run_full(multi_result["daily"], multi_result["spikes"], multi["calendar"], multi_result["sales_marked"],
+                    multi_result["cards"], multi_result["alerts"], step=7)
+
+
+def test_pump_score_separates_pushed_prices_from_real_demand(full, multi):
+    """Just after an injected buyout or ghost-listing event the pump score should be high; after real demand, low."""
+    pushed, real = [], []
+    for ev in multi["truth"].itertuples():
+        hit = [sig for i, sig in full["signals"] if ev.day_index + 1 <= i <= ev.day_index + 8]
+        if not hit:
+            continue
+        score = float(hit[0].set_index("card_id").at[ev.card_id, "pump_score"])
+        (pushed if ev.kind in ("buyout", "ghost") else real if ev.kind == "organic" else []).append(score)
+    assert len(pushed) >= 5 and len(real) >= 5
+    assert sum(s >= 35 for s in pushed) >= 0.7 * len(pushed)
+    assert sum(s >= 35 for s in real) <= 0.2 * len(real)
+    quiet = full["signals"][0][1]
+    assert (quiet.pump_score < 35).mean() > 0.8                      # most cards, most of the time, are clean
+
+
+def test_signals_never_buy_a_blocked_card(multi_result):
+    sig = multi_result["signals"]
+    assert len(sig) == len(multi_result["scores"]) and sig.pump_score.between(0, 100).all()
+    assert set(sig.pump_label) <= {"clean", "frothy", "pumped"}
+    buy = sig[sig.would_buy]
+    assert all(json.loads(b) == [] for b in buy.blockers) and (buy.n_setups > 0).all() and (buy.pump_score < 35).all()
+    blocked = sig[~sig.passes_filters]
+    assert not blocked.would_buy.any()
+
+
+def test_trades_follow_the_rules(full, multi_result):
+    from cardwatch.trades import COST, HOLD_DAYS, STOP
+    t = full["trades"]
+    assert len(t) > 0
+    closed = t[t.status == "closed"]
+    assert set(closed.exit_reason) <= {"stop", "pump flagged", "time"} and (closed.days_held > 0).all()
+    assert (closed.net_return < closed.gross_return).all()
+    assert ((closed.exit_price * (1 - COST) / closed.entry_price - 1 - closed.net_return).abs() < 1e-3).all()
+    daily = multi_result["daily"].set_index(["card_id", "date"])
+    for r in closed.head(15).itertuples():
+        assert abs(daily.at[(r.card_id, r.exit_date), "clean_price"] - r.exit_price) < 0.01      # exits at the clean price that day
+        if r.exit_reason == "stop":
+            assert r.exit_price <= r.entry_price * (1 - STOP) + 0.01
+        if r.exit_reason == "time":
+            assert r.days_held >= HOLD_DAYS
+    # entry is the price the signal quoted on the entry date, and the card had a setup and no blockers
+    sig_by = {i: s.set_index("card_id") for i, s in full["signals"]}
+    for r in t.head(15).itertuples():
+        s = sig_by[r.entry_i].loc[r.card_id]
+        assert bool(s.would_buy) and abs(s.entry_price - r.entry_price) < 1e-9
+    # never two positions in the same card at once
+    for cid, g in t.groupby("card_id"):
+        g = g.sort_values("entry_i")
+        ends = (g.entry_i + g.days_held).to_numpy()[:-1]
+        assert (g.entry_i.to_numpy()[1:] >= ends).all(), cid
+
+
+def test_setups_are_graded_and_bad_ones_are_dropped(full, multi_result, multi):
+    from cardwatch.signals import SETUPS, evaluate
+    from cardwatch.trades import setup_status
+    tr = full["summary"]["trading"]
+    assert set(tr["setups"]) == set(SETUPS) and all(v["status"] in ("working", "not working", "unproven") for v in tr["setups"].values())
+    for v in tr["setups"].values():
+        if v.get("trades", 0) < 10:
+            assert v["status"] == "unproven"
+        if v["status"] == "working":
+            assert v["mean_net"] > 0 and v["earlier_half_mean_net"] > 0 and v["later_half_mean_net"] > 0
+    assert tr["baseline_buy_anything_that_passes_filters"]["entries"] > 0
+    import numpy as np
+    dates = np.array(sorted(multi_result["daily"].date.unique()), dtype=object)
+    banned = {k: {"status": "not working"} for k in SETUPS}
+    sig = evaluate(multi_result["scores"], multi_result["spikes"], multi_result["alerts"], multi["cards"], dates, setup_status=banned)
+    assert sig.n_setups.sum() == 0 and not sig.would_buy.any()
+
+
+def test_tuner_recomputes_scores_and_respects_limits(full):
+    import numpy as np
+    from cardwatch.games import component_weights
+    from cardwatch.score import COMPONENT_W
+    from cardwatch.tune import CAP, FLOOR, _shifted, composite, tune
+    p = full["panel"]
+    for game, g in p.groupby("game_key"):
+        again = composite(g, component_weights(COMPONENT_W, game))
+        assert np.abs(again - g.overall.to_numpy()).max() < 0.6, game          # same score from stored components
+    base = component_weights(COMPONENT_W, "magic")
+    lop = {k: (1.0 if k == "cost_to_move" else 0.0) for c in base.values() for k in c}
+    w = _shifted(base, lop, 1.0)
+    for sub in base:
+        assert abs(sum(w[sub].values()) - 1) < 1e-9 and max(w[sub].values()) <= CAP + 1e-9 or len(base[sub]) < 3
+        assert all(w[sub][k] >= FLOOR * base[sub][k] * 0.5 for k in base[sub])
+    assert w["hard_to_move"]["cost_to_move"] > base["hard_to_move"]["cost_to_move"]
+    rep, weights = tune(p)
+    assert {g["game"] for g in rep["games"]} == {"one_piece", "magic", "pokemon", "sports"}
+    for g in rep["games"]:
+        if g["accepted"]:
+            assert g["held_back_after"] >= g["held_back_before"] + 0.01 and g["game"] in weights
+        else:
+            assert g["game"] not in weights
+
+
+def test_tuned_weights_change_the_score(multi_result, multi):
+    import numpy as np
+    from cardwatch.games import component_weights
+    from cardwatch.score import COMPONENT_W, score_cards
+    daily_by = {cid: g.reset_index(drop=True) for cid, g in multi_result["daily"].groupby("card_id", sort=False)}
+    dates = np.array(sorted(multi_result["daily"].date.unique()), dtype=object)
+    w = component_weights(COMPONENT_W, "magic")
+    w["price_is_steady"] = {k: (1.0 if k == "low_volatility" else 0.0) for k in w["price_is_steady"]}
+    sc = score_cards(daily_by, multi_result["spikes"], multi["calendar"], dates, multi_result["sales_marked"],
+                     multi_result["cards"], weights={"magic": w}).set_index("card_id")
+    base = multi_result["scores"].set_index("card_id")
+    keys = multi_result["cards"].set_index("card_id").game_key
+    for cid in sc.index[:40]:
+        vol = json.loads(sc.at[cid, "components"])["price_is_steady"]["low_volatility"]
+        if keys[cid] == "magic" and vol is not None:
+            assert abs(sc.at[cid, "price_is_steady"] - 100 * vol) < 0.06
+        if keys[cid] != "magic":
+            assert sc.at[cid, "price_is_steady"] == base.at[cid, "price_is_steady"]
+
+
+def test_research_commands_and_endpoints(multi_db):
+    from cardwatch.cli import main
+    c = TestClient(create_app(multi_db))
+    assert isinstance(c.get("/positions").json()["would_buy"], list)
+    main(["iterate", "--db", multi_db, "--step", "14"])
+    tun = c.get("/tuning").json()
+    assert len(tun["log"]) >= 1 and set(tun["log"][-1]) >= {"accepted_for", "ic_drawdown_before", "ic_drawdown_after", "setups"}
+    assert set(tun["tuned_weights"]) >= set(tun["log"][-1]["accepted_for"])
+    assert c.get("/health").json()["ok"]
+    setups = c.get("/setups").json()
+    assert "baseline_buy_anything_that_passes_filters" in setups
+    trades = c.get("/trades?limit=5000").json()
+    assert trades and isinstance(trades[0]["setups"], list)
+    one = trades[0]
+    assert all(t["card_id"] == one["card_id"] for t in c.get(f"/trades?card_id={one['card_id']}").json())
+    assert all(one["setups"][0] in t["setups"] for t in c.get(f"/trades?setup={one['setups'][0]}").json())
+    assert all(t["status"] == "open" for t in c.get("/trades?status=open").json())
+    pump = c.get("/pump?min_score=0&limit=500").json()
+    assert pump and pump == sorted(pump, key=lambda r: -r["pump_score"]) and isinstance(pump[0]["pump_reasons"], list)
+    assert all(r["game_key"] == "sports" for r in c.get("/pump?min_score=0&game=sports").json())
+    card = c.get(f"/cards/{pump[0]['card_id']}").json()
+    assert card["signals"]["pump_label"] in ("clean", "frothy", "pumped")
+    assert c.get("/positions").json()["setups_tested"] is True
+    assert c.get("/backtest").json()["trading"]["rules"]["selling_cost"] == 0.15

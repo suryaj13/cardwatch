@@ -22,6 +22,11 @@ Card filters accepted by /cards, /screen, /callouts and /rankings (all optional)
   GET /alerts?limit=100                suspicious sales, whether or not they moved the price
   GET /scorecard                       track record, plus the check of whether the score predicts anything
   GET /methodology                     weights, component descriptions and grade bands
+  GET /pump?game=&label=pumped|frothy|clean&min_score=35     cards whose price looks pushed, with reasons
+  GET /positions?game=                 cards the model would buy today: setups, evidence, entry price
+  GET /setups                          each setup's record in the backtest and whether it is working
+  GET /trades?card_id=&setup=&game=&status=open|closed       every simulated position, entry to exit
+  GET /tuning                          tuned weights in use and the log of every tuning pass
   GET /backtest                        walk-forward results: IC, score bands, basket, per-game, per-component
   GET /cards/{card_id}/backtest        this card's past scores next to what its price did afterwards
 
@@ -58,6 +63,19 @@ def _score_row(r):
     r["metrics"] = json.loads(r["metrics"])
     r["case"] = json.loads(r["case"])
     return r
+
+
+def _signal_rows(df):
+    out = _records(df)
+    for r in out:
+        for k in ("pump_reasons", "setups", "blockers"):
+            r[k] = json.loads(r[k])
+        r["passes_filters"] = bool(r["passes_filters"]); r["would_buy"] = bool(r["would_buy"])
+    return out
+
+
+SIG = ("SELECT g.*, c.name, c.game, c.game_key, c.set_code, c.subject, c.variant, s.grade, s.clean_price, s.verdict "
+       "FROM signals g JOIN cards c USING (card_id) JOIN scores s USING (card_id) WHERE 1=1")
 
 
 def _card_where(game="", set_code="", rarity="", subject="", variant="", rookie=False, serial=False):
@@ -142,10 +160,12 @@ def create_app(db_path):
                 raise HTTPException(404, "unknown card")
             sc = store.load(c, "scores", "WHERE card_id=?", (card_id,))
             sp = store.load(c, "spikes", "WHERE card_id=? ORDER BY date DESC", (card_id,))
+            sig = store.load(c, "signals", "WHERE card_id=?", (card_id,))
         finally:
             c.close()
         out = _records(meta)[0]
         out["score"] = _score_row(_records(sc)[0]) if len(sc) else None
+        out["signals"] = (_signal_rows(sig) or [None])[0]
         out["spikes"] = _records(sp)
         return out
 
@@ -242,6 +262,68 @@ def create_app(db_path):
         finally:
             c.close()
         return _records(df)
+
+    @app.get("/pump")
+    def pump(game: str = "", label: str = "", min_score: float = 35, set_code: str = "", subject: str = "",
+             variant: str = "", limit: int = Query(50, ge=1, le=500)):
+        where, params = _card_where(game, set_code, "", subject, variant)
+        c = con()
+        try:
+            df = store.query(c, f"{SIG} AND g.pump_score >= ? AND (? = '' OR g.pump_label = ?){where} "
+                                "ORDER BY g.pump_score DESC LIMIT ?", (min_score, label, label, *params, limit))
+        finally:
+            c.close()
+        return _signal_rows(df)
+
+    @app.get("/positions")
+    def positions(game: str = "", set_code: str = "", subject: str = "", variant: str = ""):
+        where, params = _card_where(game, set_code, "", subject, variant)
+        c = con()
+        try:
+            df = store.query(c, f"{SIG} AND g.would_buy = 1{where} ORDER BY g.n_setups DESC, g.quality DESC", params)
+            status = store.load_meta(c, "setup_status", {})
+        finally:
+            c.close()
+        rows = _signal_rows(df)
+        for r in rows:
+            r["setup_status"] = {k: status.get(k, {}).get("status", "untested") for k in r["setups"]}
+        return {"would_buy": rows, "setups_tested": bool(status),
+                "note": "Setups are hypotheses graded by the backtest. Not advice to buy or sell."}
+
+    @app.get("/setups")
+    def setups():
+        c = con()
+        try:
+            bt = store.load_meta(c, "backtest")
+        finally:
+            c.close()
+        if bt is None:
+            raise HTTPException(503, "no backtest yet; run `cardwatch backtest --db ...`")
+        return bt["trading"]
+
+    @app.get("/trades")
+    def trades(card_id: str = "", setup: str = "", game: str = "", status: str = "", limit: int = Query(200, ge=1, le=5000)):
+        c = con()
+        try:
+            df = store.query(c, "SELECT t.*, c.name, c.game FROM trades t JOIN cards c USING (card_id) WHERE (? = '' OR t.card_id = ?) "
+                                "AND (? = '' OR t.game_key = ?) AND (? = '' OR t.status = ?) AND (? = '' OR t.setups LIKE ?) "
+                                "ORDER BY t.entry_date DESC LIMIT ?",
+                             (card_id, card_id, game and game_key(game), game and game_key(game), status, status,
+                              setup, f'%"{setup}"%', limit)) if store.has(c, "trades") else pd.DataFrame()
+        finally:
+            c.close()
+        out = _records(df)
+        for r in out:
+            r["setups"] = json.loads(r["setups"])
+        return out
+
+    @app.get("/tuning")
+    def tuning():
+        c = con()
+        try:
+            return {"tuned_weights": store.load_meta(c, "tuned_weights") or {}, "log": store.load_meta(c, "tuning_log", [])}
+        finally:
+            c.close()
 
     @app.get("/backtest")
     def backtest():

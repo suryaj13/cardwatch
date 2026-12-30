@@ -89,8 +89,11 @@ def window_stats(marked, asof_i, days=WINDOW):
     return out
 
 
-def score_cards(daily_by, spikes, calendar, dates, marked, cards, asof_i=None):
-    """daily_by: {card_id: daily rows sorted by date}. Returns one row per card as of dates[asof_i]."""
+def score_cards(daily_by, spikes, calendar, dates, marked, cards, asof_i=None, weights=None):
+    """daily_by: {card_id: daily rows sorted by date}. Returns one row per card as of dates[asof_i].
+
+    weights: optional {game_key: {sub_score: {component: weight}}} from tune.py, replacing the
+    hand-set weights for those games."""
     asof_i = len(dates) - 1 if asof_i is None else asof_i
     asof = str(dates[asof_i]); asof_ts = pd.Timestamp(asof)
     past = spikes[(spikes["label"] == "manufactured") & (spikes["day_index"] <= asof_i)] if len(spikes) else spikes
@@ -100,6 +103,8 @@ def score_cards(daily_by, spikes, calendar, dates, marked, cards, asof_i=None):
     attr = cards.set_index("card_id")
     key_of = attr["game_key"].to_dict()
     cw_by = {k: component_weights(COMPONENT_W, k) for k in PROFILES}
+    if weights:
+        cw_by.update({k: v for k, v in weights.items() if k in cw_by})
     cal_by = dict(tuple(cal.groupby("card_id"))) if len(cal) else {}
     win = window_stats(marked, asof_i)
 
@@ -262,6 +267,8 @@ def score_cards(daily_by, spikes, calendar, dates, marked, cards, asof_i=None):
         breadth = w["unique_authors"].sum() / mentions if mentions and mentions > 0 else None
         graded = x["graded_total"] if x["graded_total"] == x["graded_total"] else None
         b2p = x["buylist"] / clean if clean and x["buylist"] == x["buylist"] else None
+        bl_then = g["buylist"].iloc[-1 - WINDOW] if len(g) > WINDOW else np.nan
+        buylist_change = x["buylist"] / bl_then - 1 if bl_then == bl_then and bl_then > 0 and x["buylist"] == x["buylist"] else None
 
         # The investment case: reasons a buyer could give, and the risks, each tied to a number.
         pro, con = [], list(flags)
@@ -325,7 +332,7 @@ def score_cards(daily_by, spikes, calendar, dates, marked, cards, asof_i=None):
             "return_vs_set": _num(idio), "graded_growth_90d": _num(pop_growth),
             "graded_total": _num(graded, 0), "mention_trend_30d": _num(mention_trend), "mentions_30d": _num(mentions, 0),
             "chatter_breadth": _num(breadth), "deck_share_change_30d": _num(play_change),
-            "print_run": _num(print_run, 0), "reprintable": reprintable,
+            "print_run": _num(print_run, 0), "reprintable": reprintable, "buylist_change_30d": _num(buylist_change),
         }
         rows.append({
             "card_id": cid, "asof": asof, "overall": round(100 * base * (1 - risk), 1),

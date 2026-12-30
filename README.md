@@ -12,6 +12,9 @@ Pokémon and sports cards with one pipeline and a profile per game. For every ca
 5. **Alerts** for suspicious individual sales, even when they didn't move the price.
 6. **A track record**: what prices did after every label, and whether past scores predicted anything.
 7. **A screener** to shortlist cards by score, price, play, risk and liquidity.
+9. **A pump score** for how pushed a price looks, **setups** the model would buy on, and a **trade log** of
+   every position it would have taken, graded after costs.
+10. **A tuning loop** that refits the weights and keeps only changes that hold up on held-back dates.
 8. **Collection grading**: import a collection exported from Collectr or another app and get a portfolio
    grade, exposures, strengths, risks and the holdings dragging the grade down.
 
@@ -73,6 +76,42 @@ Percentiles are ranked within a game. Any game name not recognised uses the base
 Filters on `/cards`, `/screen`, `/callouts` and `/rankings`: `game`, `set_code`, `rarity`, `subject`,
 `variant`, `rookie`, `serial`, plus `max_print_run` on the screener. `GET /games` and `GET /filters?game=`
 list what is available. The profile weights are starting judgments, not fitted values: tune them with the backtest.
+
+## Pump score, setups and positions
+
+The model works in three layers, and a card must pass each before the next is asked (`signals.py`):
+
+1. **Pump score, 0 to 100.** Is the price being pushed? 60+ is pumped, 35 to 59 frothy, under 35 clean. It adds
+   up manufactured-looking spikes, a displayed price above what independent sales support, suspicious sales,
+   the same accounts trading back and forth, new or concentrated sellers, and a run-up with nothing behind it.
+   A card repricing on real demand is not penalised for the lag in its clean price.
+2. **Quality.** The 33-component score and the case for and against.
+3. **Setups.** Five reasons demand may be about to outrun supply while the price hasn't moved: play before
+   price, supply drain, stores lead, confirmed breakout, fixed supply with a growing audience. A setup becomes a
+   "would buy" only if the card is not frothy or pumped, is sellable, has no near-term event risk, costs at
+   least $5, and scores 55 or more on quality.
+
+    cardwatch pump --db market.db          # what looks pushed, and why
+    cardwatch positions --db market.db     # what the model would buy today, and why
+
+**Every setup is tested before it is trusted** (`trades.py`). The backtest opens a position whenever a setup
+fires, buying at the lowest ask, and closes it on a 20% stop, when the pump score reaches 60, or after 45 days,
+selling at the clean price less 15% for fees and shipping. Each setup is then graded on its closed trades:
+*working* (10+ trades, profitable after costs in both the earlier and later half), *not working*, or
+*unproven*. Setups graded not working stop producing buy signals. A baseline shows what buying any
+filter-passing card returned, so a setup has to beat that. `GET /trades` lists every simulated position.
+
+## Improving the model
+
+    cardwatch tune --db market.db --apply      # refit weights, keep only what holds up
+    cardwatch iterate --db market.db           # run, backtest, tune, apply, rescore, re-test, log
+
+`tune.py` learns per-game component weights on the first 60% of backtest dates and judges them on the last
+40%, which it never saw. New weights are kept only if they beat the hand-set ones on those held-back dates.
+No component can fall below a quarter of its hand-set weight or rise above 45% of its sub-score. `iterate`
+runs the whole loop once and appends the result to a log (`GET /tuning`). Once weights are accepted the
+held-back dates are used up, so run `iterate` again as new data arrives, not repeatedly on the same data.
+Schedule it (cron, a GitHub Action) after each data refresh to keep the model improving.
 
 ## Backtest
 
@@ -183,7 +222,10 @@ looked like for each score band. A useful score shows smaller swings and fewer s
     cardwatch/callouts.py   scan for fishy, speculative and thin cards; shareable report
     cardwatch/games.py      per-game profiles: weights, event risks, thresholds, wording
     cardwatch/backtest.py   walk-forward backtest, IC, score bands, basket, component tests
+    cardwatch/signals.py    pump score, setups, filters, would-buy list
+    cardwatch/trades.py     simulated positions and the grading of each setup
+    cardwatch/tune.py       weight tuning with held-back validation
     cardwatch/pipeline.py   runs all of the above
     cardwatch/api.py        FastAPI read API
     cardwatch/cli.py        command line
-    tests/                  30 tests
+    tests/                  37 tests

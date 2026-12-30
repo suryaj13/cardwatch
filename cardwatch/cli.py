@@ -6,7 +6,11 @@
   cardwatch run --db market.db         compute prices, spikes, scores and the scorecard
   cardwatch serve --db market.db       start the JSON API on http://127.0.0.1:8000
   cardwatch portfolio my.csv --db market.db    grade a collection exported from Collectr or similar
-  cardwatch backtest --db market.db    walk-forward test of the score against what prices did next
+  cardwatch pump --db market.db        cards whose price looks pushed, with the reasons
+  cardwatch positions --db market.db   cards the model would buy today, and why
+  cardwatch backtest --db market.db    walk-forward test: score vs outcomes, plus every simulated trade
+  cardwatch tune --db market.db --apply    refit score weights; keeps only changes that hold on held-back dates
+  cardwatch iterate --db market.db     run -> backtest -> tune -> apply -> run -> backtest, and log the change
   cardwatch ingest-prices prices.csv --db market.db     load a plain price history (card_id,date,price,...)
   cardwatch ingest-prices AllPrices.json --mtgjson --db market.db
   cardwatch callouts --db market.db --min-price 20 --max-price 300 --md callouts.md
@@ -57,6 +61,121 @@ def _summary(res):
     print(sc[sc.clean_price >= 5].nsmallest(5, "cost_to_move")[cols].to_string(index=False))
 
 
+def _print_backtest(res):
+    print(f"Backtest: {res['rebalance_dates']} rebalance dates, {res['observations']} card-dates, "
+          f"{res['first_date']} to {res['last_date']}, {res['horizon_days']}-day outcomes"
+          + ("  [SIMULATED DATA]" if res.get("simulated") else "")
+          + (f"  tuned weights: {', '.join(res['tuned_weights_used'])}" if res.get("tuned_weights_used") else ""))
+    print("\nDoes the score rank cards? (rank correlation; t-stat; share of dates pointing the right way)")
+    print(f"  {'score':<16}{'vs drawdown':>26}{'vs price swing':>26}{'vs return':>26}")
+    f = lambda x: "n/a".rjust(26) if not x else f"{x['ic']:+.3f}  t={x['t_stat']}  {x['right_way']:.0%}".rjust(26)
+    for sname, v in res["ic"].items():
+        print(f"  {sname:<16}{f(v['fwd_drawdown'])}{f(v['fwd_swing'])}{f(v['fwd_return'])}")
+    print("\nScore bands (1 = lowest scores):")
+    print("  band  scores         mean return   mean drawdown   manufactured spike after")
+    for b in res["bands"]:
+        print(f"  {b['band']}     {b['score_range'][0]:>5.1f}-{b['score_range'][1]:<5.1f}   {b['mean_return']:>+8.1%}      {b['mean_drawdown']:>6.1%}          {b['share_manufactured']:>5.0%}")
+    print("\nBy game (score vs drawdown; mean drawdown of bottom band vs top band):")
+    for gk, v in res["by_game"].items():
+        ic = v["ic_drawdown"]; dd = v["drawdown_bottom_vs_top"]
+        print(f"  {gk:<10} IC {ic['ic'] if ic else 'n/a'}   " + (f"bottom {dd[0]:.1%} vs top {dd[1]:.1%}" if dd else ""))
+    tr = res["trading"]; ru = tr["rules"]
+    print(f"\nSimulated positions (buy at the ask; sell at the clean price less {ru['selling_cost']:.0%}; "
+          f"{ru['stop_loss']:.0%} stop; {ru['hold_days']}-day hold; exit if pump score hits {ru['exit_when_pump_score_reaches']}):")
+    al = tr["all"]
+    if al.get("trades"):
+        print(f"  {al['trades']} closed trades, {tr.get('open_positions', 0)} still open: won {al['win_rate']:.0%}, "
+              f"average {al['mean_net']:+.1%} after costs ({al['mean_gross']:+.1%} before), best {al['best']:+.0%}, worst {al['worst']:+.0%}")
+    else:
+        print("  no closed trades")
+    bl = tr["baseline_buy_anything_that_passes_filters"]
+    if bl:
+        print(f"  baseline, buying anything that passes the filters: average {bl['mean_net']:+.1%} after costs over {bl['entries']} entries")
+    print("\n  setup                 trades   won    avg after costs   earlier / later half   verdict")
+    for k, v in tr["setups"].items():
+        if v.get("trades"):
+            h = lambda x: "  n/a " if x is None else f"{x:+.1%}"
+            print(f"  {k:<21}{v['trades']:>5}   {v['win_rate']:>4.0%}   {v['mean_net']:>+10.1%}        {h(v['earlier_half_mean_net'])} / {h(v['later_half_mean_net'])}        {v['status']}")
+        else:
+            print(f"  {k:<21}    0                                                       {v['status']}")
+
+
+def _print_tune(rep):
+    print("\nWeight tuning (learned on the first 60% of dates, judged on the held-back 40%; higher is better):")
+    for g in rep["games"]:
+        if "held_back_before" not in g:
+            print(f"  {g['game']:<10} skipped: {g.get('reason')}"); continue
+        print(f"  {g['game']:<10} held-back {g['held_back_before']:.3f} -> {g['held_back_after']:.3f}   "
+              + ("ACCEPTED" if g["accepted"] else f"rejected ({g['reason']})"))
+        for m in g["largest_changes"][:3] if g["accepted"] else []:
+            print(f"      {m['component']:<24}{m['from']:.2f} -> {m['to']:.2f}")
+
+
+def _research(a):
+    """backtest, tune and iterate share one walk-forward pass."""
+    from .backtest import KEEP, run_full
+    from .trades import setup_status
+    from .tune import tune
+
+    def one_pass(weights):
+        con = store.connect(a.db)
+        t = {n: store.load(con, n) for n in ("daily", "spikes", "calendar", "sales_marked", "cards", "alerts")}
+        simulated = store.has(con, "truth") and len(store.load(con, "truth")) > 0
+        con.close()
+        if t["daily"].empty:
+            raise SystemExit("run `cardwatch run` first")
+        out = run_full(t["daily"], t["spikes"], t["calendar"], t["sales_marked"], t["cards"], t["alerts"],
+                       a.step, a.horizon, a.min_history, a.cost, weights)
+        out["summary"]["simulated"] = bool(simulated)
+        return out
+
+    def save(out):
+        con = store.connect(a.db)
+        p = out["panel"]
+        store.save(con, "backtest_panel", p[KEEP] if len(p) else p)
+        store.save(con, "trades", out["trades"])
+        store.save_meta(con, "backtest", out["summary"])
+        store.save_meta(con, "setup_status", setup_status(out["summary"]["trading"]))
+        con.close()
+
+    con = store.connect(a.db); weights = store.load_meta(con, "tuned_weights"); con.close()
+    out = one_pass(weights)
+    save(out)
+    if a.cmd == "backtest":
+        if a.json or "bands" not in out["summary"]:
+            print(json.dumps(out["summary"], indent=2))
+        else:
+            _print_backtest(out["summary"])
+        return
+    rep, new_w = tune(out["panel"])
+    if a.cmd == "tune":
+        print(json.dumps(rep, indent=2)) if a.json else _print_tune(rep)
+        if a.apply and new_w:
+            con = store.connect(a.db); store.save_meta(con, "tuned_weights", {**(weights or {}), **new_w}); con.close()
+            print(f"\nsaved tuned weights for: {', '.join(sorted(new_w))}. Run `cardwatch run` to rescore with them.")
+        elif new_w:
+            print("\nnot saved; add --apply to keep the accepted weights")
+        return
+    # iterate: apply what was accepted, rescore, re-test, and log it
+    before = out["summary"]
+    _print_backtest(before); _print_tune(rep)
+    merged = {**(weights or {}), **new_w}
+    con = store.connect(a.db); store.save_meta(con, "tuned_weights", merged or None); con.close()
+    run_db(a.db)                                   # rescore with tuned weights and the latest setup verdicts
+    after = one_pass(merged or None)["summary"] if new_w else before
+    key = lambda s: (s["ic"]["overall"]["fwd_drawdown"] or {}).get("ic")
+    entry = {"data_through": before["last_date"], "accepted_for": sorted(new_w),
+             "ic_drawdown_before": key(before), "ic_drawdown_after": key(after),
+             "games": [{k: g.get(k) for k in ("game", "held_back_before", "held_back_after", "accepted", "reason")} for g in rep["games"]],
+             "setups": {k: v["status"] for k, v in before["trading"]["setups"].items()}}
+    con = store.connect(a.db)
+    log = store.load_meta(con, "tuning_log", [])
+    store.save_meta(con, "tuning_log", log + [entry]); con.close()
+    print(f"\nIteration {len(log) + 1} logged. Score vs drawdown: {entry['ic_drawdown_before']} -> {entry['ic_drawdown_after']} "
+          f"(more negative is better). Tuned: {', '.join(sorted(new_w)) or 'nothing accepted'}.")
+    print("The held-back dates are now used up for these weights. Run `cardwatch iterate` again when new data arrives.")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="cardwatch", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -69,9 +188,14 @@ def main(argv=None):
     p = sub.add_parser("run"); p.add_argument("--db", default="market.db"); p.add_argument("--json", action="store_true")
     p = sub.add_parser("serve"); p.add_argument("--db", default="market.db")
     p.add_argument("--host", default="127.0.0.1"); p.add_argument("--port", type=int, default=8000)
-    p = sub.add_parser("backtest"); p.add_argument("--db", default="market.db"); p.add_argument("--step", type=int, default=7)
-    p.add_argument("--horizon", type=int, default=30); p.add_argument("--cost", type=float, default=0.15)
-    p.add_argument("--min-history", type=int, default=45); p.add_argument("--json", action="store_true")
+    for name in ("backtest", "tune", "iterate"):
+        p = sub.add_parser(name); p.add_argument("--db", default="market.db"); p.add_argument("--step", type=int, default=7)
+        p.add_argument("--horizon", type=int, default=30); p.add_argument("--cost", type=float, default=0.15)
+        p.add_argument("--min-history", type=int, default=45); p.add_argument("--json", action="store_true")
+        if name == "tune":
+            p.add_argument("--apply", action="store_true", help="save accepted weights so the next run uses them")
+    p = sub.add_parser("pump"); p.add_argument("--db", default="market.db"); p.add_argument("--min", type=float, default=35); p.add_argument("--top", type=int, default=20)
+    p = sub.add_parser("positions"); p.add_argument("--db", default="market.db")
     p = sub.add_parser("ingest-prices"); p.add_argument("file"); p.add_argument("--db", default="market.db"); p.add_argument("--mtgjson", action="store_true")
     p = sub.add_parser("callouts"); p.add_argument("--db", default="market.db")
     p.add_argument("--min-price", type=float); p.add_argument("--max-price", type=float)
@@ -98,44 +222,36 @@ def main(argv=None):
         from .ingest import from_price_history, mtgjson_to_prices
         _write(a.db, from_price_history(mtgjson_to_prices(a.file) if a.mtgjson else pd.read_csv(a.file)))
         print(f"loaded price history from {a.file} into {a.db} (no listings: supply checks will be skipped)")
-    elif a.cmd == "backtest":
-        from .backtest import run_backtest
+    elif a.cmd in ("backtest", "tune", "iterate"):
+        _research(a)
+    elif a.cmd == "pump":
         con = store.connect(a.db)
-        t = {n: store.load(con, n) for n in ("daily", "spikes", "calendar", "sales_marked", "cards")}
-        if t["daily"].empty:
-            raise SystemExit("run `cardwatch run` first")
-        res, panel = run_backtest(t["daily"], t["spikes"], t["calendar"], t["sales_marked"], t["cards"],
-                                  a.step, a.horizon, a.min_history, a.cost)
-        res["simulated"] = store.has(con, "truth") and len(store.load(con, "truth")) > 0
-        store.save(con, "backtest_panel", panel); store.save_meta(con, "backtest", res); con.close()
-        if a.json or "bands" not in res:
-            print(json.dumps(res, indent=2)); return
-        print(f"Backtest: {res['rebalance_dates']} rebalance dates, {res['observations']} card-dates, "
-              f"{res['first_date']} to {res['last_date']}, {res['horizon_days']}-day outcomes"
-              + ("  [SIMULATED DATA]" if res["simulated"] else ""))
-        print("\nDoes the score rank cards? (rank correlation; t-stat; share of dates pointing the right way)")
-        print(f"  {'score':<16}{'vs drawdown':>26}{'vs price swing':>26}{'vs return':>26}")
-        f = lambda x: "n/a".rjust(26) if not x else f"{x['ic']:+.3f}  t={x['t_stat']}  {x['right_way']:.0%}".rjust(26)
-        for sname, v in res["ic"].items():
-            print(f"  {sname:<16}{f(v['fwd_drawdown'])}{f(v['fwd_swing'])}{f(v['fwd_return'])}")
-        print("\nScore bands (1 = lowest scores):")
-        print("  band  scores         mean return   mean drawdown   manufactured spike after")
-        for b in res["bands"]:
-            print(f"  {b['band']}     {b['score_range'][0]:>5.1f}-{b['score_range'][1]:<5.1f}   {b['mean_return']:>+8.1%}      {b['mean_drawdown']:>6.1%}          {b['share_manufactured']:>5.0%}")
-        bk = res.get("basket")
-        if bk:
-            print(f"\nHolding the top band, rebalanced every {bk['rebalance_days']} days over {len(bk['periods'])} periods:")
-            print(f"  top band {bk['top_band_gross']:+.1%} before costs, {bk['top_band_net_of_costs']:+.1%} after "
-                  f"{bk['cost_per_new_position']:.0%} per new position; all cards {bk['all_cards']:+.1%}")
-        print("\nBy game (score vs drawdown; mean drawdown of bottom band vs top band):")
-        for gk, v in res["by_game"].items():
-            ic = v["ic_drawdown"]; dd = v["drawdown_bottom_vs_top"]
-            print(f"  {gk:<10} IC {ic['ic'] if ic else 'n/a'}   " + (f"bottom {dd[0]:.1%} vs top {dd[1]:.1%}" if dd else ""))
-        print("\nComponents tested alone (most protective first):")
-        for cpt in res["components"][:8] + [None] + res["components"][-5:]:
-            if cpt is None:
-                print("  ..."); continue
-            print(f"  {cpt['component']:<24}{cpt['sub_score']:<17} drawdown IC {cpt.get('ic_drawdown')}  swing IC {cpt.get('ic_swing')}  -> {cpt['verdict']}")
+        df = store.query(con, "SELECT g.*, c.name, c.game, s.clean_price, s.grade FROM signals g JOIN cards c USING (card_id) "
+                              "JOIN scores s USING (card_id) WHERE g.pump_score >= ? ORDER BY g.pump_score DESC LIMIT ?", (a.min, a.top))
+        con.close()
+        print(f"{len(df)} cards with a pump score of {a.min:.0f} or more (60+ pumped, 35-59 frothy):")
+        for r in df.itertuples():
+            print(f"\n  {r.name} ({r.game}) ${r.clean_price:,.2f}  pump {r.pump_score:.0f} [{r.pump_label}]  grade {r.grade}")
+            for w in json.loads(r.pump_reasons):
+                print(f"    - {w}")
+    elif a.cmd == "positions":
+        con = store.connect(a.db)
+        df = store.query(con, "SELECT g.*, c.name, c.game, s.grade, s.verdict FROM signals g JOIN cards c USING (card_id) "
+                              "JOIN scores s USING (card_id) WHERE g.would_buy = 1 ORDER BY g.n_setups DESC, g.quality DESC")
+        status = store.load_meta(con, "setup_status", {})
+        open_ = store.load(con, "trades", "WHERE status='open' ORDER BY entry_date") if store.has(con, "trades") else None
+        con.close()
+        print(f"Would buy today: {len(df)} card(s)" + ("" if status else "   (setups are untested until you run `cardwatch backtest`)"))
+        for r in df.itertuples():
+            print(f"\n  {r.name} ({r.game}) at ${r.entry_price:,.2f}  quality {r.quality:.0f} grade {r.grade}  pump {r.pump_score:.0f}")
+            for k, why in json.loads(r.setups).items():
+                st = status.get(k, {}).get("status", "untested")
+                print(f"    - {k} [{st}]: {why}")
+        if open_ is not None and len(open_):
+            print(f"\nStill open from the backtest ({len(open_)}):")
+            for r in open_.itertuples():
+                print(f"  {r.card_id}  bought {r.entry_date} at ${r.entry_price:,.2f}, now ${r.exit_price:,.2f}  "
+                      f"({r.net_return:+.0%} if sold today after costs)  {r.why}")
     elif a.cmd == "callouts":
         from .callouts import build_callouts, render_markdown
         con = store.connect(a.db)
