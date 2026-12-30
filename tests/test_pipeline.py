@@ -590,3 +590,113 @@ def test_buy_below_fair_value_and_selling_cost_are_optional_knobs(full, multi_re
     assert len(both) > 0
     want = (1 + a.loc[both, "net_return"]) * 0.9 / 0.8 - 1
     assert ((b.loc[both, "net_return"] - want).abs() < 2e-3).all()
+
+
+# ---------------- sentiment from several sources ----------------
+def test_tone_reads_card_slang_and_negation():
+    from cardwatch.sentiment import tone_of
+    assert tone_of("this card is sick, absolute grail")[0] > 0
+    assert tone_of("so overpriced, total bubble")[0] < 0
+    assert tone_of("honestly not worth it")[0] < 0 and tone_of("not overpriced at all")[0] > 0
+    assert tone_of("pulled one today")[0] == 0
+    assert tone_of("this got bought out last night")[1] is True and tone_of("pump and dump, avoid")[1] is True
+    assert tone_of("great card, sees play everywhere")[1] is False
+
+
+def test_posts_are_linked_to_the_right_cards():
+    from cardwatch.sentiment import CardIndex
+    cards = pd.DataFrame({"card_id": ["a", "b", "c", "d", "e"],
+                          "name": ["Monkey D. Luffy", "Monkey D. Luffy", "Charizard ex", "Black Lotus", "Sol"],
+                          "game": ["One Piece", "One Piece", "Pokemon", "Magic", "Magic"],
+                          "set_code": ["OP01", "OP05", "PKM03", "LEA", "X"], "variant": ["", "", "PSA 10", "", ""]})
+    ix = CardIndex(cards)
+    assert ix.find("is monkey d luffy worth it") == {"a": True, "b": True}           # both printings share the mention
+    assert ix.find("the OP05 Monkey D. Luffy is climbing") == {"b": False}           # the set narrows it
+    assert ix.find("Charizard ex is everywhere", game="Pokémon") == {"c": False}
+    assert ix.find("Charizard ex is everywhere", game="magic") == {}                 # wrong game for that source
+    assert ix.find("my sol ring arrived") == {}                                      # 3-letter names are too risky to match
+    assert ix.find("charizards exist") == {} and ix.find("nothing here") == {}
+
+
+def test_one_author_counts_once_and_text_is_not_stored():
+    from cardwatch.sentiment import aggregate, link_posts
+    cards = pd.DataFrame({"card_id": ["a"], "name": ["Black Lotus"], "game": ["Magic"], "set_code": ["LEA"]})
+    posts = pd.DataFrame([
+        ("reddit", "1", "2026-12-01", "bob", "Black Lotus is a grail", "magic", "u1", 5),
+        ("reddit", "2", "2026-12-01", "bob", "Black Lotus is amazing", "magic", "u2", 1),
+        ("reddit", "3", "2026-12-01", "amy", "Black Lotus got bought out, overpriced", "magic", "u3", 0),
+        ("forums", "9", "2026-12-01", "bob", "black lotus is great", "magic", "u4", 0),
+        ("reddit", "4", "2026-12-01", "zed", "nothing about cards", "magic", "u5", 0),
+    ], columns=["source", "post_id", "date", "author", "text", "game", "url", "engagement"])
+    linked = link_posts(posts, cards)
+    assert len(linked) == 4 and "text" not in linked.columns and "bob" not in set(linked.author)      # hashed, no text
+    sent, per = aggregate(linked)
+    row = sent.iloc[0]
+    assert row.mentions == 4 and row.unique_authors == 3 and row.manip_mentions == 1     # bob once on reddit, once on forums
+    assert set(per.source) == {"reddit", "forums"}
+    assert per.set_index("source").at["reddit", "unique_authors"] == 2
+    again, _ = aggregate(pd.concat([linked, linked]))
+    assert again.iloc[0].mentions == 4                                                   # the same post never counts twice
+
+
+def test_a_failing_source_does_not_stop_the_others():
+    from cardwatch.sentiment import POST_COLS, collect
+    cards = pd.DataFrame({"card_id": ["a"], "name": ["Black Lotus"], "game": ["Magic"], "set_code": ["LEA"]})
+
+    class Good:
+        def fetch(self, since):
+            return pd.DataFrame([("forums", "1", "2026-12-02", "amy", "Black Lotus is iconic", "magic", "u", 0)], columns=POST_COLS)
+
+    class Broken:
+        def fetch(self, since):
+            raise RuntimeError("no credentials")
+
+    class Series:
+        is_series = True
+
+        def fetch_series(self, cards, since):
+            return pd.DataFrame({"card_id": ["a"], "date": ["2026-12-02"], "search_interest": [42.0]})
+
+    linked, interest, report = collect({}, cards, "2026-12-01", sources={"good": Good(), "bad": Broken(), "trends": Series()})
+    by = {r["source"]: r for r in report}
+    assert by["good"]["ok"] and not by["bad"]["ok"] and "no credentials" in by["bad"]["error"] and by["trends"]["ok"]
+    assert len(linked) == 1 and interest.search_interest.iloc[0] == 42.0 and by["all"]["linked_to_cards"] == 1
+
+
+def test_sentiment_command_end_to_end(tmp_path, market):
+    """Posts in a CSV -> `cardwatch sentiment` -> rescoring picks up per-source chatter and manipulation talk."""
+    from cardwatch.cli import main
+    db = str(tmp_path / "s.db")
+    con = store.connect(db)
+    for name, df in market.items():
+        if name not in ("sentiment", "sentiment_sources", "search_interest"):
+            store.save(con, name, df)
+    con.close()
+    last = pd.Timestamp(market["listings"].date.max())
+    rows = ["source,post_id,date,author,text,game"]
+    for d in range(20):
+        day = (last - pd.Timedelta(days=d)).strftime("%Y-%m-%d")
+        rows += [f"reddit,r{d},{day},u{d},Card 0001 is a staple and underrated,one_piece",
+                 f"forums,f{d},{day},v{d},picked up Card 0001 - love it,one_piece",
+                 f"youtube,y{d},{day},c{d % 3},Card 0001 market watch,one_piece",
+                 f"reddit,m{d},{day},w{d},Card 0002 got bought out - total pump,one_piece"]
+    (tmp_path / "posts.csv").write_text("\n".join(rows))
+    (tmp_path / "cfg.toml").write_text(f'[csv]\npath = "{tmp_path / "posts.csv"}"\n[reddit]\nsubreddits = []\n')
+    main(["sentiment", "--db", db, "--config", str(tmp_path / "cfg.toml"), "--since", "2026-01-01"])
+    main(["run", "--db", db, "--json"])
+    con = store.connect(db)
+    sc = store.load(con, "scores").set_index("card_id"); sig = store.load(con, "signals").set_index("card_id")
+    posts = store.load(con, "posts"); con.close()
+    assert "text" not in posts.columns and len(posts) == 80
+    m1, m2 = json.loads(sc.at["OP-0001", "metrics"]), json.loads(sc.at["OP-0002", "metrics"])
+    assert set(m1["sources_active"]) == {"reddit", "forums", "youtube"} and m1["mentions_30d"] == 60 and m1["chatter_tone"] > 0
+    assert m2["manipulation_talk_30d"] == 20 and m2["sources_active"] == ["reddit"]
+    assert any("buyout, pump or manipulation" in r for r in json.loads(sig.at["OP-0002", "pump_reasons"]))
+    assert any("buyout, pump or manipulation" in r for r in json.loads(sc.at["OP-0002", "case"])["against"])
+    assert sig.at["OP-0002", "pump_score"] > sig.at["OP-0001", "pump_score"]
+
+
+def test_simulated_market_has_multi_source_chatter(result):
+    m = [json.loads(x) for x in result["scores"].metrics]
+    assert any(len(x["sources_active"]) >= 2 for x in m) and any(x["search_trend"] is not None for x in m)
+    assert all(isinstance(x["sources_rising"], list) for x in m)

@@ -6,6 +6,8 @@
   cardwatch run --db market.db         compute prices, spikes, scores and the scorecard
   cardwatch serve --db market.db       start the JSON API on http://127.0.0.1:8000
   cardwatch portfolio my.csv --db market.db    grade a collection exported from Collectr or similar
+  cardwatch sentiment --db market.db --config sentiment.toml --since 2026-10-01
+                                       pull chatter from every configured source and rebuild the sentiment tables
   cardwatch pump --db market.db        cards whose price looks pushed, with the reasons
   cardwatch positions --db market.db   cards the model would buy today, and why
   cardwatch backtest --db market.db    walk-forward test: score vs outcomes, plus every simulated trade
@@ -198,6 +200,8 @@ def main(argv=None):
         p.add_argument("--min-history", type=int, default=45); p.add_argument("--json", action="store_true")
         if name == "tune":
             p.add_argument("--apply", action="store_true", help="save accepted weights so the next run uses them")
+    p = sub.add_parser("sentiment"); p.add_argument("--db", default="market.db"); p.add_argument("--config", required=True)
+    p.add_argument("--since", required=True); p.add_argument("--scorer", default="lexicon", choices=["lexicon", "transformer"])
     p = sub.add_parser("pump"); p.add_argument("--db", default="market.db"); p.add_argument("--min", type=float, default=35); p.add_argument("--top", type=int, default=20)
     p = sub.add_parser("positions"); p.add_argument("--db", default="market.db")
     p = sub.add_parser("ingest-prices"); p.add_argument("file"); p.add_argument("--db", default="market.db"); p.add_argument("--mtgjson", action="store_true")
@@ -228,6 +232,28 @@ def main(argv=None):
         print(f"loaded price history from {a.file} into {a.db} (no listings: supply checks will be skipped)")
     elif a.cmd in ("backtest", "tune", "iterate"):
         _research(a)
+    elif a.cmd == "sentiment":
+        import tomllib
+        import pandas as pd
+        from .sentiment import aggregate, collect, make_scorer
+        with open(a.config, "rb") as f:
+            cfg = tomllib.load(f)
+        con = store.connect(a.db); cards = store.load(con, "cards")
+        linked, interest, report = collect(cfg, cards, a.since, make_scorer(a.scorer))
+        old = store.load(con, "posts") if store.has(con, "posts") else linked.iloc[:0]
+        posts = pd.concat([old, linked], ignore_index=True).drop_duplicates(["source", "post_id", "card_id"], keep="last")
+        store.save(con, "posts", posts)
+        sent, per = aggregate(posts)
+        store.save(con, "sentiment", sent); store.save(con, "sentiment_sources", per)
+        if len(interest):
+            keep = store.load(con, "search_interest") if store.has(con, "search_interest") else interest.iloc[:0]
+            store.save(con, "search_interest", pd.concat([keep, interest]).drop_duplicates(["card_id", "date"], keep="last"))
+        con.close()
+        for r in report:
+            extra = f", {r['linked_to_cards']} mention a card we track" if "linked_to_cards" in r else ""
+            print(f"  {r['source']:<8} " + (f"ok: {r['rows']} {r['kind']}{extra}" if r["ok"] else f"SKIPPED: {r['error']}"))
+        print(f"{len(linked)} new post-card links; {len(posts)} stored; sentiment covers {sent.card_id.nunique()} cards. "
+              "Run `cardwatch run` to rescore.")
     elif a.cmd == "pump":
         con = store.connect(a.db)
         df = store.query(con, "SELECT g.*, c.name, c.game, s.clean_price, s.grade FROM signals g JOIN cards c USING (card_id) "

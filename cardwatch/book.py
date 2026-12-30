@@ -91,7 +91,15 @@ def build_daily(tables, prices, marked, dpos):
             continue
         t = t.rename(columns={"price": "buylist"}) if name == "buylist" else t
         d = d.merge(t, on=KEY, how="left")
-    for col in ["buylist", "mentions", "unique_authors", "tone", "deck_share", "graded_total"]:
+    si = tables.get("search_interest")
+    if si is not None and len(si):
+        d = d.merge(si.groupby(KEY)["search_interest"].mean().reset_index(), on=KEY, how="left")
+    ss = tables.get("sentiment_sources")
+    if ss is not None and len(ss):                    # one column of daily mentions per source, e.g. src_reddit
+        wide = ss.pivot_table(index=KEY, columns="source", values="mentions", aggfunc="sum").add_prefix("src_").reset_index()
+        d = d.merge(wide, on=KEY, how="left")
+        d[[c for c in wide.columns if c.startswith("src_")]] = d[[c for c in wide.columns if c.startswith("src_")]].fillna(0)
+    for col in ["buylist", "mentions", "unique_authors", "tone", "manip_mentions", "search_interest", "deck_share", "graded_total"]:
         if col not in d.columns:
             d[col] = np.nan
         d[col] = pd.to_numeric(d[col], errors="coerce")

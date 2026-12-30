@@ -8,7 +8,10 @@ Required files and columns:
   sales.csv      card_id, date, price     (optional: venue, qty, buyer_id, seller_id, status = settled|cancelled)
 Optional files (the matching score parts are skipped when absent):
   buylist.csv    card_id, date, price
-  sentiment.csv  card_id, date, mentions, unique_authors   (optional: tone, -1 negative .. +1 positive)
+  sentiment.csv  card_id, date, mentions, unique_authors   (optional: tone -1..+1, manip_mentions)
+  sentiment_sources.csv  card_id, date, source, mentions, unique_authors, tone   (the same, split by source)
+  search_interest.csv    card_id, date, search_interest    (0..100, e.g. Google Trends)
+                 `cardwatch sentiment` builds these three from live sources; see sentiment.py
   population.csv card_id, date, graded_total          (graded copies in existence, from population reports)
   play.csv       card_id, date, deck_share            (0..1 share of top decks running the card)
   calendar.csv   card_id, date, kind, probability, note   (kind = reprint|ban|rotation|catalyst)
@@ -23,12 +26,14 @@ OPTIONAL = {"buylist": ["card_id", "date", "price"],
             "sentiment": ["card_id", "date", "mentions", "unique_authors"],
             "play": ["card_id", "date", "deck_share"],
             "calendar": ["card_id", "date", "kind", "probability", "note"],
-            "population": ["card_id", "date", "graded_total"]}
+            "population": ["card_id", "date", "graded_total"],
+            "sentiment_sources": ["card_id", "date", "source", "mentions", "unique_authors", "tone"],
+            "search_interest": ["card_id", "date", "search_interest"]}
 DEFAULTS = {"cards": {"game": "", "set_code": "", "rarity": "", "subject": "", "variant": "", "reprintable": 1,
                       "print_run": None, "rookie": 0},
             "listings": {"venue": "unknown", "qty": 1, "seller_age_days": 9999},
             "sales": {"venue": "unknown", "qty": 1, "buyer_id": None, "seller_id": None, "status": "settled"},
-            "sentiment": {"tone": float("nan")}}
+            "sentiment": {"tone": float("nan"), "manip_mentions": 0}}
 
 
 def load_dir(path):

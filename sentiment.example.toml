@@ -1,0 +1,38 @@
+# Copy to sentiment.toml and edit. Each section is one source; delete or set enabled = false to skip it.
+# Credentials are read from environment variables, never from this file.
+# Check each site's terms before collecting from it.
+
+[csv]                      # posts you gathered yourself: source,date,author,text[,game,url,engagement]
+path = "my_posts.csv"
+enabled = false
+
+[rss]                      # any public RSS/Atom feed: forums, blogs, news
+feeds = [
+  { name = "example-forum", url = "https://example.com/forum/index.rss", game = "pokemon" },
+]
+
+[youtube]                  # needs YOUTUBE_API_KEY (free key from Google Cloud; each search uses quota)
+max_results = 25
+queries = [
+  { q = "one piece card game market", game = "one_piece" },
+  { q = "pokemon tcg investing", game = "pokemon" },
+  { q = "mtg finance", game = "magic" },
+  { q = "sports card market", game = "sports" },
+]
+
+[reddit]                   # needs REDDIT_CLIENT_ID and REDDIT_CLIENT_SECRET from an approved Reddit app
+enabled = false
+limit = 200
+comments = 20
+subreddits = [
+  { name = "OnePieceTCG", game = "one_piece" },
+  { name = "pkmntcg", game = "pokemon" },
+  { name = "mtgfinance", game = "magic" },
+  { name = "sportscards", game = "sports" },
+]
+
+[trends]                   # Google Trends via pytrends: unofficial, slow, rate-limited. Keep max_cards small.
+enabled = false
+max_cards = 50
+geo = "US"
+suffix = "card"

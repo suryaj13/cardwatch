@@ -83,6 +83,12 @@ def pump_score(r, m, prof, spike=None, alerts=None):
         add(10, f"one seller holds {m['top_seller_share']:.0%} of listings")
     if (m.get("repeat_buyer_share") or 0) >= 0.4:
         add(10, f"repeat buyers took {m['repeat_buyer_share']:.0%} of copies sold")
+    talk = m.get("manipulation_talk_30d") or 0
+    if talk >= 3:
+        add(10, f"{talk} posts this month call it a buyout, pump or manipulation")
+    active, rising = m.get("sources_active") or [], m.get("sources_rising") or []
+    if len(active) >= 3 and len(rising) == 1 and (m.get("mention_trend_30d") or 0) >= 0.5:
+        add(8, f"chatter is rising on {rising[0]} only, not on the other {len(active) - 1} sources")
     if runup is not None and runup >= 0.25 and not repricing:
         weak = []
         ds = m.get("deck_share")

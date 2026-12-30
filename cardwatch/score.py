@@ -270,8 +270,32 @@ def score_cards(daily_by, spikes, calendar, dates, marked, cards, asof_i=None, w
         bl_then = g["buylist"].iloc[-1 - WINDOW] if len(g) > WINDOW else np.nan
         buylist_change = x["buylist"] / bl_then - 1 if bl_then == bl_then and bl_then > 0 and x["buylist"] == x["buylist"] else None
 
+        src_cols = [c for c in g.columns if c.startswith("src_")]
+        active, rising = [], []
+        for c in src_cols:
+            now_, then_ = w[c].sum(), (prev[c].sum() if len(prev) == WINDOW else np.nan)
+            if now_ >= 3:
+                active.append(c[4:])
+                if then_ == then_ and now_ >= 5 and now_ >= 1.3 * max(then_, 1):
+                    rising.append(c[4:])
+        s_now = g["search_interest"].tail(14).mean()
+        s_then = g["search_interest"].iloc[-44:-14].mean() if len(g) >= 44 else np.nan
+        search_trend = s_now / s_then - 1 if s_then == s_then and s_then > 0 and s_now == s_now else None
+        manip_talk = w["manip_mentions"].sum(min_count=1)
+        manip_talk = int(manip_talk) if manip_talk == manip_talk else None
+
         # The investment case: reasons a buyer could give, and the risks, each tied to a number.
         pro, con = [], list(flags)
+        if len(rising) >= 2:
+            pro.append(f"chatter is rising on {len(rising)} separate sources ({', '.join(sorted(rising))})")
+        elif len(active) >= 3 and len(rising) == 1 and mention_trend is not None and mention_trend >= 0.5:
+            con.append(f"chatter is rising on {rising[0]} only, not on the other {len(active) - 1} sources")
+        if search_trend is not None and search_trend >= 0.3:
+            pro.append(f"search interest is up {search_trend:.0%}")
+        elif search_trend is not None and search_trend <= -0.3:
+            con.append(f"search interest is down {-search_trend:.0%}")
+        if manip_talk and manip_talk >= 3:
+            con.append(f"{manip_talk} posts this month call it a buyout, pump or manipulation")
         if x["deck_share"] == x["deck_share"]:
             if x["deck_share"] >= 0.05:
                 up = f", up {play_change * 100:.0f} points in 30 days" if play_change and play_change >= 0.02 else ""
@@ -333,6 +357,8 @@ def score_cards(daily_by, spikes, calendar, dates, marked, cards, asof_i=None, w
             "graded_total": _num(graded, 0), "mention_trend_30d": _num(mention_trend), "mentions_30d": _num(mentions, 0),
             "chatter_breadth": _num(breadth), "deck_share_change_30d": _num(play_change),
             "print_run": _num(print_run, 0), "reprintable": reprintable, "buylist_change_30d": _num(buylist_change),
+            "sources_active": active, "sources_rising": rising, "search_trend": _num(search_trend),
+            "manipulation_talk_30d": manip_talk,
         }
         rows.append({
             "card_id": cid, "asof": asof, "overall": round(100 * base * (1 - risk), 1),

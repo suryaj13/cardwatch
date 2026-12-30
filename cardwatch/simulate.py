@@ -43,7 +43,8 @@ def simulate(n_cards=200, days=150, seed=7, start="2026-08-01", games=("one_piec
     t = np.arange(days)
     off = np.vectorize(VENUE_OFF.get)
     Lc, Sc = [], []                       # column chunks for listings and sales
-    cards, buylist, sent, play_rows, cal, truth, pop_rows = [], [], [], [], [], [], []
+    cards, buylist, sent, play_rows, cal, truth, pop_rows, src_rows, search_rows = [], [], [], [], [], [], [], [], []
+    SRC = np.array(["reddit", "youtube", "forums"])
 
     for c in range(n_cards):
         gkey = games[c % len(games)]; G = GAME_SIM[gkey]
@@ -158,6 +159,9 @@ def simulate(n_cards=200, days=150, seed=7, start="2026-08-01", games=("one_piec
         mentions = rng.poisson(m0 * ment)
         authors = rng.binomial(mentions, ratio)
         tn = np.clip(tone + rng.normal(0, 0.1, days), -1, 1)
+        one_source = ratio < 0.3                                   # manufactured hype lives on a single source
+        manip_talk = rng.binomial(mentions, np.where((mult > 1.3) & (real < 1.1), 0.25, 0.005))
+        search = np.clip(rng.uniform(15, 50) * np.where(real > 1.05, ment ** 0.6, 1.0) * np.exp(rng.normal(0, 0.15, days)), 0, 100)
         pg = rng.uniform(0.006, 0.012) if rng.random() < 0.1 else rng.uniform(0, 0.003)   # a few cards get a grading wave
         pop = (rng.lognormal(G["pop"], 1) * np.exp(pg * t)).astype(int)
         if print_run:
@@ -165,7 +169,13 @@ def simulate(n_cards=200, days=150, seed=7, start="2026-08-01", games=("one_piec
         pl = np.clip(play + rng.normal(0, 0.005, days) * (play > 0), 0, 1)
         for i in range(days):
             buylist.append((cid, dates[i], round(float(bl[i]), 2)))
-            sent.append((cid, dates[i], int(mentions[i]), int(authors[i]), round(float(tn[i]), 3)))
+            sent.append((cid, dates[i], int(mentions[i]), int(authors[i]), round(float(tn[i]), 3), int(manip_talk[i])))
+            search_rows.append((cid, dates[i], round(float(search[i]), 1)))
+            if mentions[i]:
+                split = rng.multinomial(int(mentions[i]), [0.9, 0.05, 0.05] if one_source[i] else [0.5, 0.2, 0.3])
+                for sname, k in zip(SRC, split):
+                    if k:
+                        src_rows.append((cid, dates[i], sname, int(k), max(1, int(round(k * authors[i] / mentions[i]))), round(float(tn[i]), 3)))
             pop_rows.append((cid, dates[i], int(pop[i])))
             play_rows.append((cid, dates[i], round(float(pl[i]), 4)))
 
@@ -178,7 +188,9 @@ def simulate(n_cards=200, days=150, seed=7, start="2026-08-01", games=("one_piec
         "listings": cat(Lc, ["card_id", "date", "venue", "seller_id", "price", "qty", "seller_age_days"]),
         "sales": cat(Sc, ["card_id", "date", "venue", "price", "qty", "buyer_id", "status", "seller_id"]),
         "buylist": pd.DataFrame(buylist, columns=["card_id", "date", "price"]),
-        "sentiment": pd.DataFrame(sent, columns=["card_id", "date", "mentions", "unique_authors", "tone"]),
+        "sentiment": pd.DataFrame(sent, columns=["card_id", "date", "mentions", "unique_authors", "tone", "manip_mentions"]),
+        "sentiment_sources": pd.DataFrame(src_rows, columns=["card_id", "date", "source", "mentions", "unique_authors", "tone"]),
+        "search_interest": pd.DataFrame(search_rows, columns=["card_id", "date", "search_interest"]),
         "population": pd.DataFrame(pop_rows, columns=["card_id", "date", "graded_total"]),
         "play": pd.DataFrame(play_rows, columns=["card_id", "date", "deck_share"]),
         "calendar": pd.DataFrame(cal, columns=["card_id", "date", "kind", "probability", "note"]),

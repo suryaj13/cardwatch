@@ -106,6 +106,37 @@ baseline), *not working*, or *unproven*. Setups graded not working stop producin
 what holding any filter-passing card returned, since a rising market lifts everything.
 `GET /trades` lists every simulated position.
 
+## Sentiment from several sources
+
+    pip install -e ".[sentiment]"
+    cp sentiment.example.toml sentiment.toml      # then edit
+    cardwatch sentiment --db market.db --config sentiment.toml --since 2026-10-01
+    cardwatch run --db market.db
+
+`sentiment.py` pulls chatter from every source you configure, links each post to cards by name, scores its
+tone, and writes daily tables the score already reads.
+
+| Source | Needs | Notes |
+|---|---|---|
+| `rss` | nothing | Any public RSS or Atom feed: forums, blogs, news. |
+| `youtube` | `YOUTUBE_API_KEY` | Video titles, descriptions and view counts. Searches use API quota. |
+| `reddit` | `REDDIT_CLIENT_ID`, `REDDIT_CLIENT_SECRET` | Official API only, through PRAW. Reddit now requires approved credentials; without them this source is skipped. |
+| `trends` | nothing | Google Trends search interest through pytrends: unofficial, slow, breaks sometimes. |
+| `csv` | a file | Posts you gathered yourself, from anywhere. |
+
+- A source that fails or lacks credentials is skipped and reported; the others still run.
+- Only feeds and APIs a site offers are used. There is no page scraper. Check each site's terms.
+- **Linking:** a post counts for a card when the card's name appears in it. A name shared by several printings
+  counts for all of them unless the post names the set or variant. Names of three letters or fewer are skipped.
+- **Tone:** a hobby-specific word list by default, because general sentiment models misread card slang
+  ("sick", "broken", "fire"). `--scorer transformer` uses an open model instead; label a few hundred posts
+  yourself and compare before trusting either.
+- **Privacy:** post text is not stored. Authors are stored as hashes, with the post's link for auditing.
+- **Why several sources:** one account or one subreddit is easy to fake. The score records how many sources
+  are active and how many are rising; hype on one source only, and posts calling a card a buyout or pump,
+  both raise the pump score.
+- The live fetchers were written without network access and are untested against the real services.
+
 ## Improving the model
 
     cardwatch tune --db market.db --apply      # refit weights, keep only what holds up
@@ -228,10 +259,11 @@ looked like for each score band. A useful score shows smaller swings and fewer s
     cardwatch/callouts.py   scan for fishy, speculative and thin cards; shareable report
     cardwatch/games.py      per-game profiles: weights, event risks, thresholds, wording
     cardwatch/backtest.py   walk-forward backtest, IC, score bands, basket, component tests
+    cardwatch/sentiment.py  multi-source chatter: fetch, link to cards, tone, aggregate
     cardwatch/signals.py    pump score, setups, filters, would-buy list
     cardwatch/trades.py     simulated positions and the grading of each setup
     cardwatch/tune.py       weight tuning with held-back validation
     cardwatch/pipeline.py   runs all of the above
     cardwatch/api.py        FastAPI read API
     cardwatch/cli.py        command line
-    tests/                  38 tests
+    tests/                  44 tests
