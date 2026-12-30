@@ -376,7 +376,7 @@ def test_backtest_shape(bt):
     assert set(res["ic"]) == {"overall", "hard_to_move", "demand_is_real", "easy_to_sell", "price_is_steady"}
     assert len(res["components"]) == sum(len(c) for c in COMPONENT_W.values())
     assert set(res["by_game"]) == {"one_piece", "magic", "pokemon", "sports"}
-    assert res["basket"]["top_band_net_of_costs"] <= res["basket"]["top_band_gross"] + 1e-9
+    assert abs(res["basket"]["top_band_net_of_costs"] - res["basket"]["top_band_gross"]) < 1e-9      # no cost by default
     assert (panel.fwd_drawdown >= 0).all() and panel.fwd_return.gt(-1).all()
 
 
@@ -465,20 +465,20 @@ def test_trades_follow_the_rules(full, multi_result):
     assert len(t) > 0
     closed = t[t.status == "closed"]
     assert set(closed.exit_reason) <= {"stop", "pump flagged", "time"} and (closed.days_held > 0).all()
-    assert (closed.net_return < closed.gross_return).all()
+    assert COST == 0 and (closed.net_return == closed.gross_return).all()           # assets valued at the clean price
     assert ((closed.exit_price * (1 - COST) / closed.entry_price - 1 - closed.net_return).abs() < 1e-3).all()
     daily = multi_result["daily"].set_index(["card_id", "date"])
     for r in closed.head(15).itertuples():
         assert abs(daily.at[(r.card_id, r.exit_date), "clean_price"] - r.exit_price) < 0.01      # exits at the clean price that day
         if r.exit_reason == "stop":
-            assert r.exit_price <= r.entry_price * (1 - STOP) + 0.01
+            assert r.exit_price <= r.fair_price_at_entry * (1 - STOP) + 0.01
         if r.exit_reason == "time":
             assert r.days_held >= HOLD_DAYS
     # entry is the price the signal quoted on the entry date, and the card had a setup and no blockers
     sig_by = {i: s.set_index("card_id") for i, s in full["signals"]}
     for r in t.head(15).itertuples():
         s = sig_by[r.entry_i].loc[r.card_id]
-        assert bool(s.would_buy) and abs(s.entry_price - r.entry_price) < 1e-9
+        assert bool(s.would_buy) and abs(s.fair_price - r.entry_price) < 1e-3
     # never two positions in the same card at once
     for cid, g in t.groupby("card_id"):
         g = g.sort_values("entry_i")
@@ -495,7 +495,7 @@ def test_setups_are_graded_and_bad_ones_are_dropped(full, multi_result, multi):
         if v.get("trades", 0) < 10:
             assert v["status"] == "unproven"
         if v["status"] == "working":
-            assert v["mean_net"] > 0 and v["earlier_half_mean_net"] > 0 and v["later_half_mean_net"] > 0
+            assert v["mean_net"] > 0 and v["vs_baseline"] > 0 and v["earlier_half_mean_net"] > 0 and v["later_half_mean_net"] > 0
     assert tr["baseline_buy_anything_that_passes_filters"]["entries"] > 0
     import numpy as np
     dates = np.array(sorted(multi_result["daily"].date.unique()), dtype=object)
@@ -572,4 +572,21 @@ def test_research_commands_and_endpoints(multi_db):
     card = c.get(f"/cards/{pump[0]['card_id']}").json()
     assert card["signals"]["pump_label"] in ("clean", "frothy", "pumped")
     assert c.get("/positions").json()["setups_tested"] is True
-    assert c.get("/backtest").json()["trading"]["rules"]["selling_cost"] == 0.15
+    rules = c.get("/backtest").json()["trading"]["rules"]
+    assert rules["selling_cost"] == 0 and rules["buy_at_share_of_fair_value"] == 1 and rules["priced_at"] == "clean price"
+
+
+def test_buy_below_fair_value_and_selling_cost_are_optional_knobs(full, multi_result):
+    """Default is asset valuation: no fee, full fair value. The knobs shift every position by the expected amount."""
+    import numpy as np
+    from cardwatch.trades import simulate
+    daily_by = {cid: g.reset_index(drop=True) for cid, g in multi_result["daily"].groupby("card_id", sort=False)}
+    dates = np.array(sorted(multi_result["daily"].date.unique()), dtype=object)
+    keys = dict(zip(multi_result["cards"].card_id, multi_result["cards"].game_key))
+    plain, _ = simulate(full["signals"], daily_by, dates, keys)
+    deal, _ = simulate(full["signals"], daily_by, dates, keys, buy_at=0.8, cost=0.1)
+    a = plain[plain.status == "closed"].set_index(["card_id", "entry_i"]); b = deal[deal.status == "closed"].set_index(["card_id", "entry_i"])
+    both = a.index.intersection(b.index)
+    assert len(both) > 0
+    want = (1 + a.loc[both, "net_return"]) * 0.9 / 0.8 - 1
+    assert ((b.loc[both, "net_return"] - want).abs() < 2e-3).all()

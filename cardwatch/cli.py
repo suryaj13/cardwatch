@@ -80,18 +80,20 @@ def _print_backtest(res):
         ic = v["ic_drawdown"]; dd = v["drawdown_bottom_vs_top"]
         print(f"  {gk:<10} IC {ic['ic'] if ic else 'n/a'}   " + (f"bottom {dd[0]:.1%} vs top {dd[1]:.1%}" if dd else ""))
     tr = res["trading"]; ru = tr["rules"]
-    print(f"\nSimulated positions (buy at the ask; sell at the clean price less {ru['selling_cost']:.0%}; "
-          f"{ru['stop_loss']:.0%} stop; {ru['hold_days']}-day hold; exit if pump score hits {ru['exit_when_pump_score_reaches']}):")
+    how = "valued at the clean price in and out" if not ru["selling_cost"] and ru["buy_at_share_of_fair_value"] == 1 else \
+          f"bought at {ru['buy_at_share_of_fair_value']:.0%} of fair value, {ru['selling_cost']:.0%} given up on sale"
+    print(f"\nSimulated positions ({how}; {ru['stop_loss']:.0%} stop; {ru['hold_days']}-day hold; "
+          f"exit if pump score hits {ru['exit_when_pump_score_reaches']}):")
     al = tr["all"]
     if al.get("trades"):
-        print(f"  {al['trades']} closed trades, {tr.get('open_positions', 0)} still open: won {al['win_rate']:.0%}, "
-              f"average {al['mean_net']:+.1%} after costs ({al['mean_gross']:+.1%} before), best {al['best']:+.0%}, worst {al['worst']:+.0%}")
+        print(f"  {al['trades']} closed positions, {tr.get('open_positions', 0)} still open: {al['win_rate']:.0%} gained, "
+              f"average {al['mean_net']:+.1%}, best {al['best']:+.0%}, worst {al['worst']:+.0%}")
     else:
         print("  no closed trades")
     bl = tr["baseline_buy_anything_that_passes_filters"]
     if bl:
-        print(f"  baseline, buying anything that passes the filters: average {bl['mean_net']:+.1%} after costs over {bl['entries']} entries")
-    print("\n  setup                 trades   won    avg after costs   earlier / later half   verdict")
+        print(f"  baseline, holding any card that passes the filters: average {bl['mean_net']:+.1%} over {bl['entries']} entries")
+    print("\n  setup              positions  gained   avg change     earlier / later half   verdict")
     for k, v in tr["setups"].items():
         if v.get("trades"):
             h = lambda x: "  n/a " if x is None else f"{x:+.1%}"
@@ -125,7 +127,7 @@ def _research(a):
         if t["daily"].empty:
             raise SystemExit("run `cardwatch run` first")
         out = run_full(t["daily"], t["spikes"], t["calendar"], t["sales_marked"], t["cards"], t["alerts"],
-                       a.step, a.horizon, a.min_history, a.cost, weights)
+                       a.step, a.horizon, a.min_history, a.cost, weights, buy_at=a.buy_at)
         out["summary"]["simulated"] = bool(simulated)
         return out
 
@@ -190,7 +192,9 @@ def main(argv=None):
     p.add_argument("--host", default="127.0.0.1"); p.add_argument("--port", type=int, default=8000)
     for name in ("backtest", "tune", "iterate"):
         p = sub.add_parser(name); p.add_argument("--db", default="market.db"); p.add_argument("--step", type=int, default=7)
-        p.add_argument("--horizon", type=int, default=30); p.add_argument("--cost", type=float, default=0.15)
+        p.add_argument("--horizon", type=int, default=30)
+        p.add_argument("--cost", type=float, default=0.0, help="share given up on each sale; 0 values cards as assets at the clean price")
+        p.add_argument("--buy-at", type=float, default=1.0, help="share of fair value you pay, e.g. 0.8 for a dealer-style buy")
         p.add_argument("--min-history", type=int, default=45); p.add_argument("--json", action="store_true")
         if name == "tune":
             p.add_argument("--apply", action="store_true", help="save accepted weights so the next run uses them")
@@ -243,15 +247,14 @@ def main(argv=None):
         con.close()
         print(f"Would buy today: {len(df)} card(s)" + ("" if status else "   (setups are untested until you run `cardwatch backtest`)"))
         for r in df.itertuples():
-            print(f"\n  {r.name} ({r.game}) at ${r.entry_price:,.2f}  quality {r.quality:.0f} grade {r.grade}  pump {r.pump_score:.0f}")
+            print(f"\n  {r.name} ({r.game}) fair value ${r.fair_price:,.2f}  quality {r.quality:.0f} grade {r.grade}  pump {r.pump_score:.0f}")
             for k, why in json.loads(r.setups).items():
                 st = status.get(k, {}).get("status", "untested")
                 print(f"    - {k} [{st}]: {why}")
         if open_ is not None and len(open_):
             print(f"\nStill open from the backtest ({len(open_)}):")
             for r in open_.itertuples():
-                print(f"  {r.card_id}  bought {r.entry_date} at ${r.entry_price:,.2f}, now ${r.exit_price:,.2f}  "
-                      f"({r.net_return:+.0%} if sold today after costs)  {r.why}")
+                print(f"  {r.card_id}  entered {r.entry_date} at ${r.entry_price:,.2f}, now worth ${r.exit_price:,.2f} ({r.net_return:+.0%})  {r.why}")
     elif a.cmd == "callouts":
         from .callouts import build_callouts, render_markdown
         con = store.connect(a.db)

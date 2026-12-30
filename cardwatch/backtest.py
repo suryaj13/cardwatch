@@ -19,8 +19,9 @@ What comes out:
   components    every one of the 33 components tested alone, so weights can be tuned on evidence
   by_grade      outcomes by letter grade
 
-Costs matter: selling a card typically loses 13-15% to fees and shipping, so a basket that
-turns over needs a large edge to survive. `cost` is charged on every position opened.
+Everything is valued at the clean price, as an asset, with no marketplace assumed. `cost` is
+optional (default 0): set it to model what you give up each time you sell, and it is charged
+on every position the basket opens.
 Past patterns in card prices do not guarantee future ones. This is research, not advice.
 """
 import json
@@ -133,10 +134,10 @@ def _basket(p, horizon, cost):
     return {"periods": periods, "rebalance_days": horizon, "cost_per_new_position": cost,
             "top_band_gross": round(top_g - 1, 4), "top_band_net_of_costs": round(top_n - 1, 4),
             "all_cards": round(bench - 1, 4),
-            "note": "Equal weight, bought and sold at the clean price. Real fills are worse and thin cards can't absorb size."}
+            "note": "Equal weight, valued at the clean price. Thin cards can't absorb size, so treat this as a comparison, not a result you could bank."}
 
 
-def summarize(panel, horizon=30, cost=0.15):
+def summarize(panel, horizon=30, cost=0.0):
     if panel.empty:
         return {"note": "not enough history to backtest"}
     p = _bands(panel)
@@ -183,8 +184,8 @@ KEEP = ["asof", "card_id", "game_key", "grade", "overall", *WEIGHTS, "clean_pric
         "fwd_swing", "fwd_spike", "fwd_manufactured"]
 
 
-def run_full(daily, spikes, calendar, marked, cards, alerts=None, step=7, horizon=30, min_history=45, cost=0.15,
-             weights=None, setup_status=None):
+def run_full(daily, spikes, calendar, marked, cards, alerts=None, step=7, horizon=30, min_history=45, cost=0.0,
+             weights=None, setup_status=None, buy_at=1.0):
     """Score every check date once, then build the panel, the per-date signals and the simulated trades.
 
     Returns a dict: summary (with a "trading" section), panel (with component columns, for tuning),
@@ -206,12 +207,12 @@ def run_full(daily, spikes, calendar, marked, cards, alerts=None, step=7, horizo
     summary = summarize(panel, horizon, cost)
     summary.update(step_days=step, min_history_days=min_history, tuned_weights_used=sorted(weights) if weights else [])
     signals = [(i, evaluate(sc, spikes, alerts, cards, dates, asof_i=i, setup_status=setup_status)) for i, sc in scored]
-    trades, base = simulate(signals, daily_by, dates, dict(zip(cards["card_id"], cards["game_key"])), cost=cost)
-    summary["trading"] = trade_summary(trades, base, cost)
+    trades, base = simulate(signals, daily_by, dates, dict(zip(cards["card_id"], cards["game_key"])), cost=cost, buy_at=buy_at)
+    summary["trading"] = trade_summary(trades, base, cost, buy_at=buy_at)
     return {"summary": summary, "panel": panel, "trades": trades, "signals": signals}
 
 
-def run_backtest(daily, spikes, calendar, marked, cards, step=7, horizon=30, min_history=45, cost=0.15, alerts=None, weights=None):
+def run_backtest(daily, spikes, calendar, marked, cards, step=7, horizon=30, min_history=45, cost=0.0, alerts=None, weights=None):
     """Convenience wrapper: (summary, slim panel)."""
     out = run_full(daily, spikes, calendar, marked, cards, alerts, step, horizon, min_history, cost, weights)
     return out["summary"], (out["panel"][KEEP] if len(out["panel"]) else out["panel"])

@@ -88,18 +88,23 @@ The model works in three layers, and a card must pass each before the next is as
 2. **Quality.** The 33-component score and the case for and against.
 3. **Setups.** Five reasons demand may be about to outrun supply while the price hasn't moved: play before
    price, supply drain, stores lead, confirmed breakout, fixed supply with a growing audience. A setup becomes a
-   "would buy" only if the card is not frothy or pumped, is sellable, has no near-term event risk, costs at
-   least $5, and scores 55 or more on quality.
+   "would buy" only if the card is not frothy or pumped, shows real trading activity, has no near-term event
+   risk, and scores 55 or more on quality.
 
     cardwatch pump --db market.db          # what looks pushed, and why
     cardwatch positions --db market.db     # what the model would buy today, and why
 
+**Cards are valued as assets at their clean price.** No marketplace is assumed: people buy and sell in
+person, at shows, between collectors and through vendors, so a position's return is the change in what
+the card is worth. Two optional knobs model how you transact: `--buy-at 0.8` for a dealer-style buy at 80%
+of fair value, and `--cost 0.15` for what a marketplace would take on a sale. Both default to off.
+
 **Every setup is tested before it is trusted** (`trades.py`). The backtest opens a position whenever a setup
-fires, buying at the lowest ask, and closes it on a 20% stop, when the pump score reaches 60, or after 45 days,
-selling at the clean price less 15% for fees and shipping. Each setup is then graded on its closed trades:
-*working* (10+ trades, profitable after costs in both the earlier and later half), *not working*, or
-*unproven*. Setups graded not working stop producing buy signals. A baseline shows what buying any
-filter-passing card returned, so a setup has to beat that. `GET /trades` lists every simulated position.
+fires and closes it on a 20% stop, when the pump score reaches 60, or after 45 days. Each setup is graded on
+its closed positions: *working* (10+ positions, gained in both the earlier and later half, and beat the
+baseline), *not working*, or *unproven*. Setups graded not working stop producing signals. The baseline is
+what holding any filter-passing card returned, since a rising market lifts everything.
+`GET /trades` lists every simulated position.
 
 ## Improving the model
 
@@ -124,7 +129,8 @@ spike followed. The report gives:
 
 - **Rank correlation (IC)** of the overall score and each sub-score against each outcome, with a t-stat.
 - **Score bands**: average outcome for the lowest fifth of scores up to the highest.
-- **A basket**: holding the top band against holding every card, before and after a 15% cost per new position.
+- **A basket**: holding the top band against holding every card, valued at the clean price (an optional
+  `--cost` models what you give up on each sale).
 - **Per game** and **per grade** breakdowns.
 - **All 33 components tested alone**, marked as pulling their weight, no clear signal, or wrong way.
   This is the table to tune weights from.
@@ -228,4 +234,4 @@ looked like for each score band. A useful score shows smaller swings and fewer s
     cardwatch/pipeline.py   runs all of the above
     cardwatch/api.py        FastAPI read API
     cardwatch/cli.py        command line
-    tests/                  37 tests
+    tests/                  38 tests

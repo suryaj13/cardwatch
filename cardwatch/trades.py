@@ -1,29 +1,34 @@
 """Simulate the positions the model would have taken, and judge each setup on what happened.
 
+Cards are treated as assets valued at their clean price, the way people who buy and sell in
+person, at shows or between collectors think about them. No marketplace is assumed.
+
 Walks forward through history one check date at a time. On each date the model sees only the
 past. It opens a position when a card has a setup and passes every filter, and closes it when:
   stop          clean price fell 20% below entry
-  pump flagged  the pump score reached 60 (the price is now being pushed; get out)
+  pump flagged  the pump score reached 60 (the price is now being pushed; step aside)
   time          held for 45 days
-Entry is at the lowest ask (what you'd pay). Exit is at the clean price less a 15% selling cost
-(fees and shipping). So a position must gain well over 15% just to break even.
+Entry and exit are both at the clean price, so a position's return is the change in what the
+card is worth. Two optional knobs model how you actually transact:
+  buy_at  the share of fair value you pay (1.0 = full value; 0.8 = a dealer-style 80% buy)
+  cost    what you give up when you sell (0 = none; 0.15 = roughly a marketplace's fees)
 
-Every setup is then graded on closed trades, split into an earlier and a later half:
-  working      10+ trades, and profitable after costs in both halves
-  not working  10+ trades, and lost money after costs
-  unproven     fewer than 10 trades
-A baseline shows what buying every filter-passing card (no setup needed) returned, so a setup
-has to beat that to be worth anything.
+Every setup is then graded on closed positions, split into an earlier and a later half:
+  working      10+ positions, gained in both halves, and beat the baseline
+  not working  10+ positions, and lost value or did no better than the baseline
+  unproven     fewer than 10 positions
+The baseline is what holding any filter-passing card for the same period returned. A setup has
+to beat it, because a rising market lifts everything.
 """
 import json
 import numpy as np
 import pandas as pd
 from .signals import PUMPED, SETUPS
 
-HOLD_DAYS, STOP, COST, MIN_TRADES = 45, 0.20, 0.15, 10
+HOLD_DAYS, STOP, COST, BUY_AT, MIN_TRADES = 45, 0.20, 0.0, 1.0, 10
 
 
-def simulate(signal_dates, daily_by, dates, key_of, hold=HOLD_DAYS, stop=STOP, cost=COST):
+def simulate(signal_dates, daily_by, dates, key_of, hold=HOLD_DAYS, stop=STOP, cost=COST, buy_at=BUY_AT):
     """signal_dates: list of (day_index, signals DataFrame), ascending. Returns (trades, baseline)."""
     open_, done, base = {}, [], []
     last = len(dates) - 1
@@ -43,23 +48,24 @@ def simulate(signal_dates, daily_by, dates, key_of, hold=HOLD_DAYS, stop=STOP, c
             px = daily_by[cid]["clean_price"].to_numpy(float)[i]
             if px != px:
                 continue
-            if px <= t["entry_price"] * (1 - stop):
+            if px <= t["fair_price_at_entry"] * (1 - stop):
                 close(cid, i, "stop")
             elif cid in sg.index and sg.at[cid, "pump_score"] >= PUMPED:
                 close(cid, i, "pump flagged")
             elif i - t["entry_i"] >= hold:
                 close(cid, i, "time")
         for r in sig.itertuples():
-            if r.entry_price is None or r.entry_price != r.entry_price or r.entry_price <= 0:
+            if r.fair_price is None or r.fair_price != r.fair_price or r.fair_price <= 0:
                 continue
+            entry = float(r.fair_price) * buy_at
             if r.passes_filters and i + hold <= last:
                 p = daily_by[r.card_id]["clean_price"].to_numpy(float)[i + hold]
                 if p == p:
-                    base.append((i, r.card_id, float(p * (1 - cost) / r.entry_price - 1)))
+                    base.append((i, r.card_id, float(p * (1 - cost) / entry - 1)))
             if r.would_buy and r.card_id not in open_:
                 ups = json.loads(r.setups)
                 open_[r.card_id] = {"card_id": r.card_id, "game_key": key_of.get(r.card_id, "default"), "entry_i": int(i),
-                                    "entry_date": str(dates[i]), "entry_price": float(r.entry_price),
+                                    "entry_date": str(dates[i]), "entry_price": round(entry, 4), "fair_price_at_entry": float(r.fair_price),
                                     "setups": sorted(ups), "why": "; ".join(ups.values()), "quality_at_entry": r.quality}
     for cid, t in open_.items():                       # still held at the end: mark to market
         px = daily_by[cid]["clean_price"].to_numpy(float)[last]
@@ -84,8 +90,9 @@ def _stats(t):
             "worst": round(float(r.min()), 4), "best": round(float(r.max()), 4), "avg_days_held": round(float(t["days_held"].mean()), 1)}
 
 
-def summarize(trades, baseline, cost=COST, hold=HOLD_DAYS, stop=STOP):
-    out = {"rules": {"hold_days": hold, "stop_loss": stop, "selling_cost": cost, "exit_when_pump_score_reaches": PUMPED},
+def summarize(trades, baseline, cost=COST, hold=HOLD_DAYS, stop=STOP, buy_at=BUY_AT):
+    out = {"rules": {"hold_days": hold, "stop_loss": stop, "selling_cost": cost, "buy_at_share_of_fair_value": buy_at,
+                     "exit_when_pump_score_reaches": PUMPED, "priced_at": "clean price"},
            "baseline_buy_anything_that_passes_filters": None if baseline.empty else
            {"entries": int(len(baseline)), "mean_net": round(float(baseline["net_return"].mean()), 4),
             "win_rate": round(float((baseline["net_return"] > 0).mean()), 2)},
@@ -97,17 +104,19 @@ def summarize(trades, baseline, cost=COST, hold=HOLD_DAYS, stop=STOP):
     closed = trades[trades["status"] == "closed"]
     out["all"] = _stats(closed); out["open_positions"] = int((trades["status"] == "open").sum())
     cut = closed["entry_i"].median() if len(closed) else 0
+    bench = float(baseline["net_return"].mean()) if len(baseline) else 0.0
     for k, desc in SETUPS.items():
         t = closed[closed["setups"].str.contains(f'"{k}"', regex=False)]
         s = {"description": desc, **_stats(t)}
         early, late = t[t["entry_i"] <= cut], t[t["entry_i"] > cut]
         s["earlier_half_mean_net"] = None if early.empty else round(float(early["net_return"].mean()), 4)
         s["later_half_mean_net"] = None if late.empty else round(float(late["net_return"].mean()), 4)
+        s["vs_baseline"] = None if t.empty else round(s["mean_net"] - bench, 4)
         if len(t) < MIN_TRADES:
             s["status"] = "unproven"
-        elif s["mean_net"] > 0 and (s["earlier_half_mean_net"] or 0) > 0 and (s["later_half_mean_net"] or 0) > 0:
+        elif (s["mean_net"] > max(bench, 0) and (s["earlier_half_mean_net"] or 0) > 0 and (s["later_half_mean_net"] or 0) > 0):
             s["status"] = "working"
-        elif s["mean_net"] <= 0:
+        elif s["mean_net"] <= max(bench, 0):
             s["status"] = "not working"
         else:
             s["status"] = "unproven"

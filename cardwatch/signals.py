@@ -13,8 +13,12 @@
      stores_lead         store buylist rising faster than the market price
      confirmed_breakout  a recent spike the detector labelled organic, confirmed by the clean price
      fixed_supply        can't be reprinted or serial numbered, with chatter broadening
-   A setup only becomes a "would buy" if the card passes every filter: not pumped, sellable,
-   no near-term event risk, priced high enough that fees don't eat the trade, decent quality.
+   A setup only becomes a "would buy" if the card passes every filter: not pumped, some real
+   trading activity, no near-term event risk, decent quality.
+
+Cards are treated as assets valued at their clean price. How someone actually buys or sells
+(in person, at a show, from another collector, through a vendor) is up to them, so no
+marketplace fee is assumed here. fair_price is the clean price; lowest_ask is shown for reference.
 
 Setups are hypotheses. trades.py tests each one on history after costs, and a setup that has
 not earned its keep is shown as unproven or not working. None of this is advice to buy or sell.
@@ -26,7 +30,7 @@ from .score import normalize_cards
 
 PUMPED, FROTHY = 60, 35
 SPIKE_DAYS, ALERT_DAYS, BREAKOUT_DAYS = 21, 14, 10
-MIN_PRICE, MAX_EVENT_RISK, MIN_QUALITY, MAX_DAYS_TO_SELL = 5.0, 0.15, 55.0, 45.0
+MIN_PRICE, MAX_EVENT_RISK, MIN_QUALITY, MAX_DAYS_TO_SELL = 2.0, 0.15, 55.0, 90.0
 SETUPS = {
     "play_before_price": "use is rising while the price is still flat",
     "supply_drain": "supply is draining to many separate buyers while the price is still flat",
@@ -125,7 +129,7 @@ def blockers(r, m, prof, pump):
     if pump >= FROTHY:
         out.append(f"pump score {pump:.0f}: price may be pushed")
     if r.clean_price is None or r.clean_price != r.clean_price or r.clean_price < MIN_PRICE:
-        out.append(f"under ${MIN_PRICE:.0f}: fees and shipping eat the trade")
+        out.append(f"under ${MIN_PRICE:.0f}: too cheap to value reliably")
     if r.event_risk > MAX_EVENT_RISK:
         out.append("event risk inside 90 days")
     if r.overall < MIN_QUALITY:
@@ -133,9 +137,9 @@ def blockers(r, m, prof, pump):
     dts, orders = r.days_to_sell, m.get("orders_30d") or 0
     need = max(3, prof["sales_depth_target"] * 0.15)
     if orders < need:
-        out.append(f"only {orders:.0f} orders in 30 days: hard to exit")
+        out.append(f"only {orders:.0f} sales in 30 days: too little trading to trust the price")
     elif dts is not None and dts == dts and dts > MAX_DAYS_TO_SELL:
-        out.append(f"about {dts:.0f} days of supply ahead of you")
+        out.append(f"about {dts:.0f} days of unsold supply at this price")
     return out
 
 
@@ -168,9 +172,10 @@ def evaluate(scores, spikes, alerts, cards, dates, asof_i=None, setup_status=Non
         block = blockers(r, m, prof, pump)
         clean = r.clean_price
         ask_gap = m.get("ask_vs_clean")
-        entry = None if clean is None or clean != clean else round(clean * (1 + max(ask_gap or 0, 0)), 2)
+        fair = None if clean is None or clean != clean else round(float(clean), 2)
+        ask = None if fair is None or ask_gap is None else round(clean * (1 + ask_gap), 2)
         rows.append({"card_id": r.card_id, "asof": r.asof, "pump_score": round(pump, 1), "pump_label": pump_label(pump),
                      "pump_reasons": json.dumps(why), "setups": json.dumps(ups), "n_setups": len(ups),
                      "blockers": json.dumps(block), "passes_filters": not block,
-                     "would_buy": bool(ups) and not block, "entry_price": entry, "quality": r.overall})
+                     "would_buy": bool(ups) and not block, "fair_price": fair, "lowest_ask": ask, "quality": r.overall})
     return pd.DataFrame(rows)
