@@ -1,0 +1,94 @@
+"""Load real data from a folder of CSVs. This is the seam where collectors plug in.
+
+Required files and columns:
+  cards.csv      card_id, name            (optional: game, set_code, rarity, subject, variant, reprintable,
+                                           print_run, rookie; see games.py)
+  listings.csv   card_id, date, seller_id, price     (optional: venue, qty, seller_age_days)
+                 one row per live listing per daily snapshot
+  sales.csv      card_id, date, price     (optional: venue, qty, buyer_id, seller_id, status = settled|cancelled)
+Optional files (the matching score parts are skipped when absent):
+  buylist.csv    card_id, date, price
+  sentiment.csv  card_id, date, mentions, unique_authors   (optional: tone, -1 negative .. +1 positive)
+  population.csv card_id, date, graded_total          (graded copies in existence, from population reports)
+  play.csv       card_id, date, deck_share            (0..1 share of top decks running the card)
+  calendar.csv   card_id, date, kind, probability, note   (kind = reprint|ban|rotation|catalyst)
+"""
+import os
+import pandas as pd
+
+REQUIRED = {"cards": ["card_id", "name"],
+            "listings": ["card_id", "date", "seller_id", "price"],
+            "sales": ["card_id", "date", "price"]}
+OPTIONAL = {"buylist": ["card_id", "date", "price"],
+            "sentiment": ["card_id", "date", "mentions", "unique_authors"],
+            "play": ["card_id", "date", "deck_share"],
+            "calendar": ["card_id", "date", "kind", "probability", "note"],
+            "population": ["card_id", "date", "graded_total"]}
+DEFAULTS = {"cards": {"game": "", "set_code": "", "rarity": "", "subject": "", "variant": "", "reprintable": 1,
+                      "print_run": None, "rookie": 0},
+            "listings": {"venue": "unknown", "qty": 1, "seller_age_days": 9999},
+            "sales": {"venue": "unknown", "qty": 1, "buyer_id": None, "seller_id": None, "status": "settled"},
+            "sentiment": {"tone": float("nan")}}
+
+
+def load_dir(path):
+    tables = {}
+    for name, cols in {**REQUIRED, **OPTIONAL}.items():
+        f = os.path.join(path, f"{name}.csv")
+        if not os.path.exists(f):
+            if name in REQUIRED:
+                raise FileNotFoundError(f"missing required file {name}.csv in {path}")
+            tables[name] = pd.DataFrame(columns=cols)
+            continue
+        df = pd.read_csv(f)
+        missing = [c for c in cols if c not in df.columns]
+        if missing:
+            raise ValueError(f"{name}.csv is missing columns {missing}")
+        for col, val in DEFAULTS.get(name, {}).items():
+            if col not in df.columns:
+                df[col] = val
+        if "date" in df.columns:
+            df["date"] = pd.to_datetime(df["date"]).dt.strftime("%Y-%m-%d")
+        tables[name] = df
+    s = tables["sales"]
+    if s["buyer_id"].isna().all():
+        # No buyer identity: treat every sale as its own buyer. Buyer-concentration checks go blind.
+        s["buyer_id"] = "anon_" + s.index.astype(str)
+    return tables
+
+
+def from_price_history(prices):
+    """Turn a long price history (card_id, date, price + optional name, game, set_code, ...) into input tables.
+
+    Each daily price becomes one counted data point, so clean prices, steadiness, spikes on the
+    price series and the backtest all work. There are no listings or buyers in such data, so the
+    supply and manipulation checks are skipped and say so.
+    """
+    need = {"card_id", "date", "price"}
+    if need - set(prices.columns):
+        raise ValueError(f"price history needs columns {sorted(need)}")
+    p = prices.dropna(subset=["price"]).copy()
+    p["date"] = pd.to_datetime(p["date"]).dt.strftime("%Y-%m-%d")
+    p["price"] = pd.to_numeric(p["price"], errors="coerce")
+    p = p[p["price"] > 0]
+    meta = [c for c in ("name", "game", "set_code", "rarity", "subject", "variant", "reprintable", "print_run", "rookie") if c in p.columns]
+    cards = p.groupby("card_id")[meta].first().reset_index() if meta else p[["card_id"]].drop_duplicates()
+    if "name" not in cards.columns:
+        cards["name"] = cards["card_id"]
+    sales = p[["card_id", "date", "price"]].assign(venue="history", qty=1, status="settled", seller_id=None)
+    sales["buyer_id"] = "day_" + sales["date"]            # one independent data point per day
+    empty = lambda cols: pd.DataFrame(columns=cols)
+    return {"cards": cards, "sales": sales.reset_index(drop=True),
+            "listings": empty(["card_id", "date", "venue", "seller_id", "price", "qty", "seller_age_days"]),
+            **{name: empty(cols) for name, cols in OPTIONAL.items()}}
+
+
+def mtgjson_to_prices(path, source="tcgplayer", finish="normal", game="Magic: The Gathering"):
+    """Read MTGJSON's AllPrices.json into a long price table. Layout assumed:
+    data[uuid].paper[source].retail[finish][date] = price. Not tested against the live file."""
+    import json
+    with open(path) as f:
+        data = json.load(f)["data"]
+    rows = [(uuid, d, pr) for uuid, card in data.items()
+            for d, pr in card.get("paper", {}).get(source, {}).get("retail", {}).get(finish, {}).items() if pr]
+    return pd.DataFrame(rows, columns=["card_id", "date", "price"]).assign(game=game)

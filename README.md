@@ -1,0 +1,189 @@
+# cardwatch
+
+Research tool for someone deciding which trading cards are worth holding. It covers One Piece, Magic,
+Pokémon and sports cards with one pipeline and a profile per game. For every card it produces:
+
+1. **A clean price** that a handful of sales can't move, shown next to the naive price most sites display.
+2. **A score out of 100 and a grade**, made of four parts you can inspect: hard to move, real demand,
+   easy to sell, steady price. 33 components sit underneath, each returned with its raw number.
+3. **A case**: reasons for and risks against, each tied to a number: tournament play, online chatter and
+   its tone, supply in circulation, reprint, ban and rotation risk, store buylists, ease of selling.
+4. **Spike labels**: manufactured, organic or unclear, each with its evidence.
+5. **Alerts** for suspicious individual sales, even when they didn't move the price.
+6. **A track record**: what prices did after every label, and whether past scores predicted anything.
+7. **A screener** to shortlist cards by score, price, play, risk and liquidity.
+8. **Collection grading**: import a collection exported from Collectr or another app and get a portfolio
+   grade, exposures, strengths, risks and the holdings dragging the grade down.
+
+It organises evidence. It does not tell anyone what to buy, and nothing here is financial advice.
+
+## Quick start
+
+    pip install -e ".[dev]"
+    cardwatch demo                    # simulate a market, run everything, print results
+    cardwatch serve --db market.db    # JSON API at http://127.0.0.1:8000  (docs at /docs)
+    pytest
+
+## Status: what is real and what is not
+
+- The engine, API and tests are complete and run end to end.
+- **All numbers so far come from a simulated market** (`cardwatch/simulate.py`). The simulator and the
+  detector share assumptions, so its precision and recall validate the plumbing, not the real world.
+- No live collectors are included. Real data enters through CSVs (below). Check each marketplace's
+  terms before collecting from it.
+- Scoring weights are hand-set starting points in `score.py` and `spikes.py`, to be tuned on real outcomes.
+- A fake sale that doesn't move the displayed price is not a spike, but it is held out of the clean price and raised as an alert.
+- In the simulation the score ranks cards by how far the displayed price strays from the clean price, but it
+  does not predict which card gets a spike next. The simulator gives each card at most one event, so that test
+  only becomes meaningful on real data.
+
+## Using real data
+
+Put CSVs in a folder and run `cardwatch ingest DIR --db market.db && cardwatch run --db market.db`.
+
+| File | Required columns | Optional columns |
+|---|---|---|
+| `cards.csv` | card_id, name | game, set_code, rarity, subject, variant, reprintable, print_run, rookie |
+| `listings.csv` | card_id, date, seller_id, price (one row per live listing per daily snapshot) | venue, qty, seller_age_days |
+| `sales.csv` | card_id, date, price | venue, qty, buyer_id, seller_id, status (settled or cancelled) |
+| `buylist.csv` (optional) | card_id, date, price | |
+| `sentiment.csv` (optional) | card_id, date, mentions, unique_authors | tone (-1 to +1) |
+| `population.csv` (optional) | card_id, date, graded_total | |
+| `play.csv` (optional) | card_id, date, deck_share | |
+| `calendar.csv` (optional) | card_id, date, kind (reprint, ban, rotation, catalyst), probability, note | |
+
+Missing optional data is skipped, never scored as zero. Without `buyer_id`, buyer-concentration checks go blind.
+Daily listing snapshots can't be backfilled, so start collecting them first.
+
+## Games
+
+One pipeline, with a profile per game in `games.py` that changes what matters:
+
+| Game | What the profile changes |
+|---|---|
+| One Piece | Baseline weights. Reprint, ban and rotation are the event risks. |
+| Magic | Tournament play and store buylists weigh more; graded supply weighs less. Reprints hit hardest. Cards marked `reprintable = 0` (Reserved List) carry no reprint risk. |
+| Pokémon | Play weighs little; graded supply and breadth and tone of chatter weigh more. Wider mid-price band. |
+| Sports | No tournament play: the use index is player performance. Event risks are injury, suspension, retirement and new releases. Unpaid auction sales and repeated buyer-seller pairs weigh more. Thresholds expect far fewer sales per card. |
+
+Optional card columns any game can use: `subject` (character or player), `variant` (printing or grade; each
+variant is its own card row), `reprintable`, `print_run` (serial-numbered copies), `rookie`.
+Percentiles are ranked within a game. Any game name not recognised uses the baseline profile.
+
+Filters on `/cards`, `/screen`, `/callouts` and `/rankings`: `game`, `set_code`, `rarity`, `subject`,
+`variant`, `rookie`, `serial`, plus `max_print_run` on the screener. `GET /games` and `GET /filters?game=`
+list what is available. The profile weights are starting judgments, not fitted values: tune them with the backtest.
+
+## Backtest
+
+    cardwatch backtest --db market.db            # after `cardwatch run`
+    cardwatch ingest-prices prices.csv --db hist.db && cardwatch run --db hist.db && cardwatch backtest --db hist.db
+
+On each rebalance date every card is scored using only data up to that date. The next 30 days are then
+measured: return, worst drawdown, how far the displayed price strayed from the clean price, and whether a
+spike followed. The report gives:
+
+- **Rank correlation (IC)** of the overall score and each sub-score against each outcome, with a t-stat.
+- **Score bands**: average outcome for the lowest fifth of scores up to the highest.
+- **A basket**: holding the top band against holding every card, before and after a 15% cost per new position.
+- **Per game** and **per grade** breakdowns.
+- **All 33 components tested alone**, marked as pulling their weight, no clear signal, or wrong way.
+  This is the table to tune weights from.
+
+`GET /backtest` serves the stored result and `GET /cards/{id}/backtest` shows one card's past scores next to
+what its price did afterwards.
+
+**Backtesting on real history today.** `ingest-prices` takes a plain table of `card_id, date, price` (plus
+optional name, game, set_code). Price history like this exists publicly; listing history does not. In this
+mode the steadiness and price-based parts work and the supply and manipulation parts are skipped and say so.
+`--mtgjson` reads MTGJSON's AllPrices file; that reader has not been tested against the live file.
+
+Read the result as a risk model: the score is built to rank cards by fragility, not to predict which go up.
+
+## Callouts
+
+    cardwatch callouts --db market.db --md callouts.md                 # every game, each in its own mid-price band
+    cardwatch callouts --db market.db --game pokemon --min-price 20 --max-price 300
+
+Scans every card displayed in the price band and calls out three kinds: **fishy** (signs the displayed price
+was pushed), **speculative** (price ran up while evidence of demand is weak) and **thin** (little money would
+move it). Each callout lists its evidence and what would clear it, and the Markdown report is ready to share.
+Callouts never include seller or buyer ids, and a pattern is not proof of intent: say "looks like", not "is".
+Reports built from the simulator are stamped as sample output.
+
+## Grading a collection
+
+    cardwatch sample-collection mine.csv --db market.db    # example file to try
+    cardwatch portfolio mine.csv --db market.db
+
+Or through the API: `POST /portfolios` with the CSV as the request body returns an id and the graded report;
+`GET /portfolios/{id}` re-grades it against today's scores; `PUT` replaces it with a fresh export; `DELETE` removes it.
+
+- **Connecting Collectr means uploading its export.** No public Collectr API was found, and the tool never
+  asks for anyone's Collectr login. Column names are matched by alias (Product Name, Set, Quantity,
+  Average Cost Paid, Grade and common variants), so exports from other apps and plain spreadsheets work too.
+  Collectr's exact export columns were not verified; add any missing header to `ALIASES` in `portfolio.py`.
+- **Matching is by card id, then by name and set.** Rows that don't match are returned with a reason.
+  Real use needs a shared id (such as the TCGplayer product id) in both the catalogue and the export.
+- **Portfolio grade** = 75% value-weighted card score + 15% diversification + 10% exit liquidity
+  (how long the market would take to absorb your copies at its recent sales pace).
+- **Cards are priced as ungraded copies.** Condition and grade are carried through but not priced.
+- **The collection id is the only key.** There are no user accounts yet; add them before hosting this publicly.
+
+## How each number is made
+
+**Clean price** (`pricing.py`): cancelled sales never count; one buyer's same-day purchases count once; a sale
+more than 40% from the current clean price is held out until 5+ such sales from 4+ buyers land within 7 days;
+the price is the 14-day median of what's left. Confidence is n / (n + 8).
+
+**Cost to move** (`book.py`): sum of price x quantity over listings below 1.5x the lowest ask.
+
+**Spikes** (`spikes.py`): a spike is the naive price or lowest ask reaching 1.5x the 30-day median clean price.
+Evidence comes only from the 7 days before. Manufactured evidence: one buyer took most copies, listings
+vanished without sales, cancelled orders, one seller's share jumped, new-account sellers, a price set by one or
+two sales, chatter from repeat accounts, a flat store buylist. Organic evidence: many buyers at the higher
+price, broad chatter, rising tournament play, a calendar catalyst, a rising buylist, a confirmed clean price.
+
+**Score** (`score.py`): hard to move 30%, real demand 25%, steady price 25%, easy to sell 20%, scaled down by
+upcoming reprint, ban or rotation risk. `GET /methodology` lists all 33 components with weights and a
+one-line description each. Scores can be computed as of any past day using only data up to that day.
+
+**Case** (`score.py`): plain-sentence reasons for and against, generated from the same metrics.
+
+**Score check** (`validate.py`): scores every card on several past dates, then reports what the next 30 days
+looked like for each score band. A useful score shows smaller swings and fewer spikes as it rises.
+
+**Scorecard** (`scorecard.py`): giveback = share of the spike gone 30 days later, measured on the clean price.
+
+## API
+
+    GET /cards?q=&sort=overall&order=desc&limit=50&offset=0
+    GET /cards/{card_id}              score, sub-scores, components, flags, spikes
+    GET /cards/{card_id}/history      daily clean vs naive price, listings, cost to move
+    GET /cards/{card_id}/holdouts     sales left out of the clean price, with reasons
+    GET /cards/{card_id}/score-history   weekly score and sub-scores
+    GET /screen?min_overall=70&min_deck_share=0.05&max_event_risk=0.1&no_manufactured_spikes=true
+    GET /spikes?label=manufactured
+    GET /alerts
+    GET /rankings/easiest-to-move
+    GET /scorecard                    track record and score check
+    GET /methodology                  weights, descriptions, grade bands
+
+## Layout
+
+    cardwatch/simulate.py   synthetic market with ground truth
+    cardwatch/ingest.py     CSV loader for real data
+    cardwatch/pricing.py    clean and naive price, held-out sales
+    cardwatch/book.py       daily supply signals and cost to move
+    cardwatch/spikes.py     spike detection and labelling
+    cardwatch/score.py      the four-part score, grade, case and flags
+    cardwatch/scorecard.py  30-day outcomes and summary
+    cardwatch/validate.py   score check on past dates, suspicious-sale alerts
+    cardwatch/portfolio.py  collection import, matching and portfolio grade
+    cardwatch/callouts.py   scan for fishy, speculative and thin cards; shareable report
+    cardwatch/games.py      per-game profiles: weights, event risks, thresholds, wording
+    cardwatch/backtest.py   walk-forward backtest, IC, score bands, basket, component tests
+    cardwatch/pipeline.py   runs all of the above
+    cardwatch/api.py        FastAPI read API
+    cardwatch/cli.py        command line
+    tests/                  30 tests
