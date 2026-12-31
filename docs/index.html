@@ -226,7 +226,12 @@ function draw(v) {
   const counts = {screen: S.cards.length, pushed, buys};
   $("#nav").innerHTML = VIEWS.map(([k, t]) => `<a href="#${k}" ${k === v ? 'aria-current="page"' : ""}>${t}${k in counts ? `<span class="count">${counts[k]}</span>` : ""}</a>`).join("");
   const src = S.health.source;
-  $("#railfoot").innerHTML = `Scored ${esc(S.cards[0]?.asof || "")}${src ? `<br>Prices: <a href="${esc(src.url)}" target="_blank" rel="noopener noreferrer" style="color:inherit">${esc(src.name)}</a>, ${esc(src.updated)}` : ""}${S.snap ? "<br>Saved copy" : ""}<br>Evidence, not financial advice.`;
+  $("#railfoot").innerHTML = `Scored ${esc(S.cards[0]?.asof || "")}${src ? `<br>Prices: <a href="${esc(src.url)}" target="_blank" rel="noopener noreferrer" style="color:inherit">${esc(src.name)}</a>, ${esc(src.updated)}` : ""}${S.snap ? `<br>Saved copy <button type="button" class="btn quiet" id="latest" style="padding:2px 8px;font-size:inherit">Get latest</button>` : ""}<br>Evidence, not financial advice.`;
+  if ($("#latest")) $("#latest").onclick = async e => {   // the site is rebuilt once a day; this skips the browser's cached copy
+    e.target.disabled = true; e.target.textContent = "Checking…";
+    try { await fetch("snapshot.json", {cache: "reload"}); } catch (err) {}
+    location.reload();
+  };
   const m = $("#main");
   m.innerHTML = notice() + `<div id="view"></div>`;
   ({screen: vScreen, movers: vMovers, pushed: vPushed, buys: vBuys, callouts: vCallouts, collection: vCollection, record: vRecord, method: vMethod})[v]($("#view"))

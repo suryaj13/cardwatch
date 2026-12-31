@@ -1,0 +1,73 @@
+# Pulls real card and sealed-product prices once a day, keeps the history, scores it, and publishes the site.
+# TCGCSV refreshes around 20:00 UTC, so this runs a little after. "Run workflow" on the Actions tab does it on demand.
+name: Real data
+
+on:
+  schedule:
+    - cron: "17 21 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write      # the price history is kept on the `data` branch
+  pages: write
+  id-token: write
+
+concurrency:
+  group: real-data
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -e ".[data]"
+
+      - name: Bring back the stored catalog and price history
+        run: |
+          mkdir -p data
+          if git ls-remote --exit-code --heads origin data >/dev/null 2>&1; then
+            git fetch --depth 1 origin data
+            git archive FETCH_HEAD | tar -x -C data
+          fi
+
+      - name: Sync from TCGCSV (first run downloads about 120 past days, later runs add one)
+        run: cardwatch tcgcsv --data data/tcgcsv --db market.db
+
+      - name: Store the history on the data branch
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd data
+          rm -rf .git
+          git init -q -b data
+          git add -A
+          git -c user.name="Surya Jagarlamudi" -c user.email="tosuryaj@gmail.com" \
+            commit -q -m "Catalog and price history through $(date -u +%F)"
+          git push -q -f "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" data
+          rm -rf .git
+
+      - name: Score and backtest
+        run: |
+          cardwatch run --db market.db
+          cardwatch backtest --db market.db
+
+      - name: Build the site
+        run: cardwatch export-ui site --db market.db
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v4
