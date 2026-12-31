@@ -7,8 +7,13 @@ Pokémon and sports cards with one pipeline and a profile per game. For every ca
 
 **Web app.** `cardwatch serve --db market.db` opens it at http://127.0.0.1:8000: a screener, pushed prices,
 what the model would buy, callouts, collection grading and the track record, with a detail panel per asset.
-`cardwatch export-ui out --db market.db` saves the same app with a frozen copy of the data, to host as static files. The live demo is that export, committed in `docs/` and served by GitHub Pages;
-refresh it with `cardwatch export-ui docs --db market.db`.
+`cardwatch export-ui out --db market.db` saves the same app with a frozen copy of the data, to host as static files. The live demo is that export, committed in `docs/` and served by GitHub Pages.
+`market.db` is not committed (`*.db` is ignored). The simulator is seeded, so this rebuilds the demo's database and export exactly:
+
+    cardwatch demo --cards 160 --db market.db    # simulate and score
+    cardwatch iterate --db market.db             # backtest, tune, apply the weights, rescore
+    cardwatch backtest --db market.db            # backtest again on the tuned scores
+    cardwatch export-ui docs --db market.db      # rewrite docs/index.html and docs/snapshot.json
 
 **Singles and sealed product.** Packs, boxes and cases are scored as assets next to singles (`product_type` in
 `cards.csv`). With a `set_contents.csv` of pull rates, each sealed product also gets a rip value (what its
@@ -277,4 +282,4 @@ looked like for each score band. A useful score shows smaller swings and fewer s
     cardwatch/pipeline.py   runs all of the above
     cardwatch/api.py        FastAPI read API
     cardwatch/cli.py        command line
-    tests/                  44 tests
+    tests/                  51 tests

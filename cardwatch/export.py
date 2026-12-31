@@ -48,6 +48,7 @@ def export_snapshot(db_path, out_dir, sample_holdings=25, seed=1):
     if rep.status_code == 200:
         rep = rep.json()
         c.delete(f"/portfolios/{rep['portfolio_id']}")
+        rep["portfolio_id"] = "sample"           # the real id is random; a fixed one keeps the export reproducible
         snap["/portfolios/sample"] = rep
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
