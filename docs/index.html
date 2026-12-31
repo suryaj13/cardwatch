@@ -61,6 +61,8 @@ h3{font-weight:650;font-size:.95rem;margin:0 0 6px}
 .field{display:flex;flex-direction:column;gap:3px;font-size:.8rem;color:var(--muted)}
 .field input,.field select{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:7px 9px;font-size:.93rem;color:var(--ink);min-width:0}
 .field input[type=search]{width:220px}.field input[type=number]{width:92px}
+.morefilters{flex-basis:100%}.morefilters summary{cursor:pointer;font-size:.87rem;color:var(--muted);margin-bottom:8px;width:fit-content}
+@media (min-width:861px){.morefilters summary{display:none}}
 .field.wide{flex-basis:100%}.seg{flex-wrap:wrap;width:fit-content}.seg .sub{opacity:.8;color:inherit}
 .seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden;background:var(--surface)}
 .seg button{border:0;background:none;padding:7px 11px;cursor:pointer;font-size:.9rem}
@@ -95,6 +97,8 @@ tbody tr.row{cursor:pointer}tbody tr.row:hover{background:var(--paper)}
 .ext+.ext{margin-left:14px}.ext.stack{display:block;margin:0}.linkrow{margin-top:8px;display:flex;flex-wrap:wrap;gap:2px 14px}.linkrow .ext{margin:0;white-space:normal}
 .assetrow{display:flex;align-items:center;gap:10px}.thumb{width:34px;height:47px;flex:none;object-fit:contain;border-radius:3px;background:var(--paper)}
 .cardpic{float:right;margin:0 0 12px 18px;width:200px;max-width:42%}.cardpic img{width:100%;border-radius:8px;display:block;background:var(--surface)}.cardpic figcaption{font-size:.75rem;color:var(--muted);margin-top:4px}
+.star{all:unset;cursor:pointer;font-size:1.15rem;line-height:1;color:var(--muted);padding:2px 4px;border-radius:4px}.star[aria-pressed=true]{color:var(--warn)}.star:focus-visible{outline:2px solid var(--accent)}
+.btn.quiet[aria-pressed=true]{background:var(--ink);color:var(--surface)}
 .more{display:flex;justify-content:space-between;align-items:center;margin-top:10px;font-size:.87rem;color:var(--muted)}
 .empty{background:var(--surface);border:1px dashed var(--line);border-radius:8px;padding:28px;color:var(--muted);max-width:70ch}
 .empty code,code{background:var(--paper);border-radius:4px;padding:1px 5px;font-size:.88em}
@@ -155,7 +159,7 @@ const VIEWS = [["screen", "Screener"], ["pushed", "Pushed prices"], ["buys", "Wo
 const TYPE = {single: "Single", pack: "Pack", box: "Box", case: "Case", sealed: "Sealed"};
 
 const S = {snap: null, cards: [], byId: {}, sig: {}, games: [], health: {}, scorecard: null, method: null, simulated: false,
-  f: {q: "", game: "", type: "", grade: "", pump: "", min: "", max: "", score: "", sort: "overall", dir: -1, shown: 60}, cache: {}};
+  f: {q: "", game: "", type: "", grade: "", pump: "", min: "", max: "", score: "", set: "", rarity: "", watch: false, sort: "overall", dir: -1, shown: 60}, cache: {}};
 
 const assetFile = {};
 async function api(path, opts) {
@@ -226,6 +230,18 @@ const tagline = c => [c.game, c.set_code, c.product_type && c.product_type !== "
 const assetBtn = (id, name, sub) => `<span class="assetrow">${pic(S.byId[id], "thumb")}<button class="asset" data-open="${esc(id)}">${esc(name)}<span class="sub"><br>${sub}</span></button></span>`;
 const links = (id, cls = "") => (S.byId[id]?.links || []).map(l => `<a class="ext ${cls}" href="${esc(l.url)}" target="_blank" rel="noopener noreferrer" title="${l.exact ? "" : "Search for this name on "}${esc(l.label)}">${l.kind === "official" ? "Official page" : "Listings"}<span class="sub"> ${l.exact ? "" : "search, "}${esc(l.label)}</span></a>`).join("");
 const pic = (c, cls) => c?.image ? `<img class="${cls}" src="${esc(cls === "full" ? c.image.url.replace("_200w.", "_in_1000x1000.") : c.image.url)}" alt="${cls === "thumb" ? "" : esc(c.name)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.closest('figure')?.remove();this.remove()">` : "";
+/* Watchlist: kept in this browser only. */
+const watch = new Set();
+try { JSON.parse(localStorage.getItem("cardwatch.watch") || "[]").forEach(x => watch.add(x)); } catch (e) {}
+const star = id => `<button class="star" data-star="${esc(id)}" aria-pressed="${watch.has(id)}" aria-label="${watch.has(id) ? "Remove from" : "Add to"} watchlist" title="Watchlist">${watch.has(id) ? "★" : "☆"}</button>`;
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-star]"); if (!b) return;
+  e.preventDefault(); e.stopPropagation();
+  const id = b.dataset.star; watch.has(id) ? watch.delete(id) : watch.add(id);
+  try { localStorage.setItem("cardwatch.watch", JSON.stringify([...watch])); } catch (err) {}
+  document.querySelectorAll(`[data-star="${CSS.escape(id)}"]`).forEach(x => { x.textContent = watch.has(id) ? "★" : "☆"; x.setAttribute("aria-pressed", watch.has(id)); });
+  const w = $("#f-watch"); if (w) w.textContent = `★ Watchlist ${watch.size}`;
+}, true);
 const bar = v => !has(v) ? `<span class="muted">no data</span>` : `<div class="bar" role="img" aria-label="${Math.round(v)} out of 100"><i style="width:${Math.max(0, Math.min(100, v))}%"></i></div>`;
 document.addEventListener("click", e => {
   const o = e.target.closest("[data-open]");
@@ -247,6 +263,9 @@ async function vScreen(el) {
   if (S.po) COLS[4] = ["gap", "Market vs fair", r => r._gap, true];
   S.cards.forEach(c => { const shown = S.po ? c.metrics?.market_today : c.naive_price; c._gap = has(shown) && c.clean_price ? shown / c.clean_price - 1 : null; });
   const f = S.f, games = (S.games || []).filter(g => g.cards);
+  if (!S.cards.some(c => (!f.game || c.game_key === f.game) && c.set_code === f.set)) f.set = "";
+  const opts = (col, cur) => [...new Set(S.cards.filter(c => !f.game || c.game_key === f.game).map(c => c[col]).filter(Boolean))].sort()
+    .map(v => `<option value="${esc(v)}" ${cur === v ? "selected" : ""}>${esc(v)}</option>`).join("");
   el.innerHTML = `<h1>Screener</h1>
   <p class="lede">Every asset graded A to F on how hard its price is to push, whether demand is real, how easily it sells and how steady it has been. Select one to read the reasons.</p>
   <form class="filters" id="filters" onsubmit="return false">
@@ -254,10 +273,15 @@ async function vScreen(el) {
     <div class="field wide">Asset type<div class="seg" id="f-type">${[["", "All types"], ["single", "Singles"], ["sealed", "All sealed"], ["pack", "Packs"], ["box", "Boxes"]].map(([k, t]) => `<button type="button" data-v="${k}" aria-pressed="${f.type === k}">${t}</button>`).join("")}</div></div>
     <label class="field">Card name<input type="search" id="f-q" placeholder="Name, set or character" value="${esc(f.q)}"></label>
     <label class="field">Score at least<input type="number" id="f-score" min="0" max="100" step="5" placeholder="0" value="${esc(f.score)}"></label>
+    <details class="morefilters" ${innerWidth > 860 || f.set || f.rarity || f.grade || f.pump || f.min !== "" || f.max !== "" ? "open" : ""}><summary>More filters</summary><div class="filters" style="margin:0">
+    <label class="field">Set<select id="f-set" style="max-width:190px"><option value="">Any set</option>${opts("set_code", f.set)}</select></label>
+    <label class="field">Rarity<select id="f-rarity" style="max-width:150px"><option value="">Any</option>${opts("rarity", f.rarity)}</select></label>
     <label class="field">Grade<select id="f-grade"><option value="">Any</option>${["A", "B", "C", "D", "F"].map(g => `<option ${f.grade === g ? "selected" : ""}>${g}</option>`).join("")}</select></label>
     <label class="field">Price looks<select id="f-pump"><option value="">Any</option>${["clean", "frothy", "pumped"].map(g => `<option ${f.pump === g ? "selected" : ""}>${g}</option>`).join("")}</select></label>
     <label class="field">Min price<input type="number" id="f-min" min="0" step="1" value="${esc(f.min)}"></label>
     <label class="field">Max price<input type="number" id="f-max" min="0" step="1" value="${esc(f.max)}"></label>
+    </div></details>
+    <button type="button" class="btn quiet" id="f-watch" aria-pressed="${f.watch}">★ Watchlist ${watch.size}</button>
     <button type="button" class="btn quiet" id="f-clear">Clear filters</button>
   </form>
   <div id="screen-out"></div>`;
@@ -265,26 +289,30 @@ async function vScreen(el) {
     const q = f.q.trim().toLowerCase(), col = COLS.find(c => c[0] === f.sort) || COLS[2];
     let rows = S.cards.filter(c => (!q || `${c.name} ${c.card_id} ${c.subject || ""} ${c.set_code}`.toLowerCase().includes(q)) && (!f.game || c.game_key === f.game)
       && (!f.type || (f.type === "sealed" ? c.product_type !== "single" : c.product_type === f.type)) && (!f.grade || c.grade === f.grade) && (f.score === "" || c.overall >= +f.score)
-      && (!f.pump || S.sig[c.card_id]?.pump_label === f.pump) && (f.min === "" || c.clean_price >= +f.min) && (f.max === "" || c.clean_price <= +f.max));
+      && (!f.pump || S.sig[c.card_id]?.pump_label === f.pump) && (f.min === "" || c.clean_price >= +f.min) && (f.max === "" || c.clean_price <= +f.max)
+      && (!f.set || c.set_code === f.set) && (!f.rarity || c.rarity === f.rarity) && (!f.watch || watch.has(c.card_id)));
     rows.sort((a, b) => { const x = col[2](a), y = col[2](b); return (!has(x) ? 1 : !has(y) ? -1 : typeof x === "string" ? x.localeCompare(y) * -f.dir : (x - y)) * f.dir; });
     const out = $("#screen-out");
     if (!rows.length) { out.innerHTML = `<div class="empty">No assets match these filters. Widen the price range or clear the filters.</div>`; return; }
     out.innerHTML = `<div class="tablewrap"><table><thead><tr>${COLS.map(c => `<th class="${c[3] ? "num" : ""}" ${c[0] === f.sort ? `aria-sort="${f.dir < 0 ? "descending" : "ascending"}"` : ""}><button type="button" data-sort="${c[0]}">${c[1]}${c[0] === f.sort ? (f.dir < 0 ? " ▾" : " ▴") : ""}</button></th>`).join("")}${hasLinks() ? "<th>Check it yourself</th>" : ""}</tr></thead>
     <tbody>${rows.slice(0, f.shown).map(c => `<tr class="row" data-id="${esc(c.card_id)}">
-      <td>${assetBtn(c.card_id, c.name, tagline(c))}</td><td>${slab(c.grade)}</td><td class="num">${c.overall.toFixed(0)}</td>
+      <td><span class="assetrow">${star(c.card_id)}${assetBtn(c.card_id, c.name, tagline(c))}</span></td><td>${slab(c.grade)}</td><td class="num">${c.overall.toFixed(0)}</td>
       <td class="num">${usd(c.clean_price)}</td><td class="num ${c._gap > .1 ? "bad" : ""}">${pct(c._gap, 0, true)}</td><td>${pump(S.sig[c.card_id])}</td>
       ${COLS.slice(6).map(k => `<td class="num">${k[4](c)}</td>`).join("")}${hasLinks() ? `<td>${links(c.card_id, "stack")}</td>` : ""}</tr>`).join("")}</tbody></table></div>
     <div class="more"><span>Showing ${Math.min(f.shown, rows.length)} of ${rows.length}</span>${rows.length > f.shown ? `<button class="btn quiet" id="showmore">Show 60 more</button>` : ""}</div>`;
   };
   const set = (k, v) => { f[k] = v; f.shown = 60; draw(); };
+  $("#f-set").onchange = e => set("set", e.target.value);
+  $("#f-rarity").onchange = e => set("rarity", e.target.value);
+  $("#f-watch").onclick = () => { f.watch = !f.watch; vScreen(el); };
   $("#f-q").oninput = e => set("q", e.target.value);
   $("#f-score").oninput = e => set("score", e.target.value);
   $("#f-grade").onchange = e => set("grade", e.target.value);
   $("#f-pump").onchange = e => set("pump", e.target.value);
   $("#f-min").oninput = e => set("min", e.target.value);
   $("#f-max").oninput = e => set("max", e.target.value);
-  for (const k of ["game", "type"]) $("#f-" + k).onclick = e => { const b = e.target.closest("button"); if (!b) return; [...$("#f-" + k).children].forEach(x => x.setAttribute("aria-pressed", x === b)); set(k, b.dataset.v); };
-  $("#f-clear").onclick = () => { Object.assign(f, {q: "", game: "", type: "", grade: "", pump: "", min: "", max: "", score: ""}); vScreen(el); };
+  for (const k of ["game", "type"]) $("#f-" + k).onclick = e => { const b = e.target.closest("button"); if (!b) return; f[k] = b.dataset.v; f.shown = 60; vScreen(el); };
+  $("#f-clear").onclick = () => { Object.assign(f, {q: "", game: "", type: "", grade: "", pump: "", min: "", max: "", score: "", set: "", rarity: "", watch: false}); vScreen(el); };
   $("#screen-out").onclick = e => {
     const s = e.target.closest("[data-sort]");
     if (s) { if (f.sort === s.dataset.sort) f.dir = -f.dir; else { f.sort = s.dataset.sort; f.dir = s.dataset.sort === "name" ? 1 : -1; } draw(); }
@@ -655,7 +683,7 @@ async function openAsset(id) {
   const c = S.byId[id]; if (!c) return;
   const box = $("#sheet-in");
   box.innerHTML = `<div class="sheet-top"><div class="id">${slab(c.grade, true)}<div><h2 id="sheet-title">${esc(c.name)}</h2><div class="muted">${tagline(c)}${c.subject ? " / " + esc(c.subject) : ""}</div>
-    <div class="muted">Score ${c.overall.toFixed(0)}, ${c.percentile >= 99 ? "the top of its market" : `higher than ${c.percentile}% of its market`}</div></div></div><button class="btn quiet" data-close>Close</button></div><p class="muted">Loading…</p>`;
+    <div class="muted">Score ${c.overall.toFixed(0)}, ${c.percentile >= 99 ? "the top of its market" : `higher than ${c.percentile}% of its market`}</div></div></div><span>${star(id)} <button class="btn quiet" data-close>Close</button></span></div><p class="muted">Loading…</p>`;
   if (!sheet.open) sheet.showModal();
   sheet.scrollTop = 0;
   const [d, hist, held] = await Promise.all([once("d" + id, () => soft(`/cards/${id}`)), once("h" + id, () => soft(`/cards/${id}/history`)), once("o" + id, () => soft(`/cards/${id}/holdouts`))]);

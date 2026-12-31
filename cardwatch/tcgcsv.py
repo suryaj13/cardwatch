@@ -31,7 +31,7 @@ ARCHIVE_START = date(2024, 2, 8)
 GAMES = {       # our key -> (TCGplayer category names to look for, label shown in the app)
     "magic": (("magic", "magic: the gathering"), "Magic: The Gathering"),
     "pokemon": (("pokemon",), "Pokémon"),
-    "one_piece": (("one piece card game", "one piece"), "One Piece"),
+    "one_piece": (("one piece card game", "one piece", "one piece tcg"), "One Piece"),
 }
 # Things TCGplayer sells next to cards that are neither a card nor sealed product worth tracking.
 SKIP_WORDS = ("code card", "sleeve", "playmat", "play mat", "binder", "deck box", "dice", "portfolio", "toploader",
@@ -214,7 +214,8 @@ def _category_ids(client, games):
             raise ValueError(f"unknown game {g!r}; known: {', '.join(GAMES)}")
         hit = next((by_name[n] for n in GAMES[g][0] if n in by_name), None)
         if hit is None:
-            raise RuntimeError(f"TCGCSV has no category named like {GAMES[g][0]}")
+            near = sorted(n for n in by_name if any(w in n for w in g.split("_")))
+            raise RuntimeError(f"TCGCSV has no category named like {GAMES[g][0]}; closest names there: {near or sorted(by_name)[:40]}")
         out[g] = hit
     return out
 
