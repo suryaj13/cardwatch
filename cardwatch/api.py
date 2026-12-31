@@ -46,7 +46,7 @@ from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 from . import store
 from .callouts import build_callouts
-from .games import PROFILES, describe, game_key
+from .games import PROFILES, describe, game_key, links_for
 from .portfolio import grade_csv, grade_portfolio, new_id
 from .score import methodology
 
@@ -66,6 +66,7 @@ def _score_row(r):
     r["flags"] = json.loads(r["flags"])
     r["metrics"] = json.loads(r["metrics"])
     r["case"] = json.loads(r["case"])
+    r["links"] = links_for(r)
     return r
 
 

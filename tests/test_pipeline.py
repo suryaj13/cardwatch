@@ -795,3 +795,23 @@ def test_web_app_is_served_and_exports_without_account_ids(tmp_path, sealed_mark
     h = snap[f"/cards/{cid}/history"]
     assert len(h["date"]) == len(h["clean"]) == len(h["shown"]) == len(h["ask"]) > 0
     assert snap["/portfolios/sample"]["grade"] in "ABCDF" and "signals" in snap[f"/cards/{cid}"]
+
+
+def test_every_asset_links_to_an_official_page_and_a_listing():
+    from cardwatch.games import links_for
+    op = links_for({"name": "Monkey.D.Luffy", "set_code": "OP05", "game": "One Piece", "subject": "Luffy"})
+    assert [l["kind"] for l in op] == ["official", "listing"] and not any(l["exact"] for l in op)
+    assert "onepiece-cardgame.com" in op[0]["url"] and "Luffy" in op[0]["url"] and "tcgplayer.com" in op[1]["url"] and "OP05" in op[1]["url"]
+    own = links_for({"name": "X", "game": "Magic", "official_url": "https://gatherer.wizards.com/c/1", "listing_url": "javascript:alert(1)"})
+    assert own[0] == {"kind": "official", "label": "gatherer.wizards.com", "url": "https://gatherer.wizards.com/c/1", "exact": True}
+    assert own[1]["exact"] is False and own[1]["url"].startswith("https://www.tcgplayer.com/")      # unsafe link ignored
+    sp = links_for({"name": "A & B Rookie", "set_code": "S1", "game": "Basketball"})
+    assert [l["kind"] for l in sp] == ["listing"] and "A+%26+B" in sp[0]["url"]
+    box = links_for({"name": "OP05 Booster Box", "set_code": "OP05", "game": "One Piece", "product_type": "box"})
+    assert [l["kind"] for l in box] == ["listing"]
+
+
+def test_card_rows_carry_links(multi_db):
+    rows = TestClient(create_app(multi_db)).get("/cards?limit=500").json()
+    assert all(any(l["kind"] == "listing" for l in r["links"]) for r in rows)
+    assert all(l["url"].startswith("https://") for r in rows for l in r["links"])

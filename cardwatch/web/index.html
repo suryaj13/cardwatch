@@ -60,6 +60,7 @@ h3{font-weight:650;font-size:.95rem;margin:0 0 6px}
 .field{display:flex;flex-direction:column;gap:3px;font-size:.8rem;color:var(--muted)}
 .field input,.field select{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:7px 9px;font-size:.93rem;color:var(--ink);min-width:0}
 .field input[type=search]{width:220px}.field input[type=number]{width:92px}
+.field.wide{flex-basis:100%}.seg{flex-wrap:wrap;width:fit-content}.seg .sub{opacity:.8;color:inherit}
 .seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden;background:var(--surface)}
 .seg button{border:0;background:none;padding:7px 11px;cursor:pointer;font-size:.9rem}
 .seg button+button{border-left:1px solid var(--line)}
@@ -89,6 +90,8 @@ tbody tr.row{cursor:pointer}tbody tr.row:hover{background:var(--paper)}
 .pill.pumped,.pill.fishy{background:var(--bad-soft);color:var(--bad)}
 .pill.plain{background:var(--paper);color:var(--muted)}
 .pill.not{background:var(--bad-soft);color:var(--bad)}
+.ext{color:var(--accent);text-decoration:underline;text-underline-offset:2px;white-space:nowrap;font-size:.87rem}
+.ext+.ext{margin-left:14px}.ext.stack{display:block;margin:0}.linkrow{margin-top:8px}
 .more{display:flex;justify-content:space-between;align-items:center;margin-top:10px;font-size:.87rem;color:var(--muted)}
 .empty{background:var(--surface);border:1px dashed var(--line);border-radius:8px;padding:28px;color:var(--muted);max-width:70ch}
 .empty code,code{background:var(--paper);border-radius:4px;padding:1px 5px;font-size:.88em}
@@ -149,7 +152,7 @@ const VIEWS = [["screen", "Screener"], ["pushed", "Pushed prices"], ["buys", "Wo
 const TYPE = {single: "Single", pack: "Pack", box: "Box", case: "Case"};
 
 const S = {snap: null, cards: [], byId: {}, sig: {}, games: [], health: {}, scorecard: null, method: null, simulated: false,
-  f: {q: "", game: "", type: "", grade: "", pump: "", min: "", max: "", sort: "overall", dir: -1, shown: 60}, cache: {}};
+  f: {q: "", game: "", type: "", grade: "", pump: "", min: "", max: "", score: "", sort: "overall", dir: -1, shown: 60}, cache: {}};
 
 async function api(path, opts) {
   if (S.snap) {
@@ -209,6 +212,7 @@ const slab = (g, big) => `<span class="slab g${esc(g)}${big ? " big" : ""}" titl
 const pump = g => g ? `<span class="pill ${esc(g.pump_label)}">${esc(g.pump_label)} ${Math.round(g.pump_score)}</span>` : `<span class="muted">–</span>`;
 const tagline = c => [c.game, c.set_code, c.product_type && c.product_type !== "single" ? TYPE[c.product_type] || c.product_type : c.variant].filter(Boolean).map(esc).join(" / ");
 const assetBtn = (id, name, sub) => `<button class="asset" data-open="${esc(id)}">${esc(name)}<span class="sub"><br>${sub}</span></button>`;
+const links = (id, cls = "") => (S.byId[id]?.links || []).map(l => `<a class="ext ${cls}" href="${esc(l.url)}" target="_blank" rel="noopener noreferrer" title="${l.exact ? "" : "Search for this name on "}${esc(l.label)}">${l.kind === "official" ? "Official page" : "Listings"}<span class="sub"> ${l.exact ? "" : "search, "}${esc(l.label)}</span></a>`).join("");
 const bar = v => `<div class="bar" role="img" aria-label="${Math.round(v)} out of 100"><i style="width:${Math.max(0, Math.min(100, v))}%"></i></div>`;
 document.addEventListener("click", e => {
   const o = e.target.closest("[data-open]");
@@ -221,6 +225,7 @@ document.addEventListener("click", e => {
 const COLS = [["name", "Asset", r => r.name, false], ["grade", "Grade", r => -r.overall, false], ["overall", "Score", r => r.overall, true],
   ["clean_price", "Fair price", r => r.clean_price, true], ["gap", "Shown vs fair", r => r._gap, true], ["pump", "Pushed?", r => S.sig[r.card_id]?.pump_score ?? -1, false],
   ["cost_to_move", "Cost to move it", r => r.cost_to_move, true], ["days_to_sell", "Days to sell", r => r.days_to_sell, true]];
+const hasLinks = () => S.cards.some(c => c.links?.length);
 
 async function vScreen(el) {
   S.cards.forEach(c => c._gap = has(c.naive_price) && c.clean_price ? c.naive_price / c.clean_price - 1 : null);
@@ -228,9 +233,10 @@ async function vScreen(el) {
   el.innerHTML = `<h1>Screener</h1>
   <p class="lede">Every asset graded A to F on how hard its price is to push, whether demand is real, how easily it sells and how steady it has been. Select one to read the reasons.</p>
   <form class="filters" id="filters" onsubmit="return false">
-    <label class="field">Search<input type="search" id="f-q" placeholder="Name, id or character" value="${esc(f.q)}"></label>
-    <label class="field">Market<select id="f-game"><option value="">All markets</option>${games.map(g => `<option value="${esc(g.key)}" ${f.game === g.key ? "selected" : ""}>${esc(g.label)}</option>`).join("")}</select></label>
-    <div class="field">Form<div class="seg" id="f-type">${[["", "All"], ["single", "Singles"], ["sealed", "Sealed"]].map(([k, t]) => `<button type="button" data-v="${k}" aria-pressed="${f.type === k}">${t}</button>`).join("")}</div></div>
+    <div class="field wide">Game<div class="seg" id="f-game">${[{key: "", label: "All games", cards: S.cards.length}, ...games].map(g => `<button type="button" data-v="${esc(g.key)}" aria-pressed="${f.game === g.key}">${esc(g.label)} <span class="sub">${g.cards}</span></button>`).join("")}</div></div>
+    <div class="field wide">Asset type<div class="seg" id="f-type">${[["", "All types"], ["single", "Singles"], ["sealed", "All sealed"], ["pack", "Packs"], ["box", "Boxes"]].map(([k, t]) => `<button type="button" data-v="${k}" aria-pressed="${f.type === k}">${t}</button>`).join("")}</div></div>
+    <label class="field">Card name<input type="search" id="f-q" placeholder="Name, set or character" value="${esc(f.q)}"></label>
+    <label class="field">Score at least<input type="number" id="f-score" min="0" max="100" step="5" placeholder="0" value="${esc(f.score)}"></label>
     <label class="field">Grade<select id="f-grade"><option value="">Any</option>${["A", "B", "C", "D", "F"].map(g => `<option ${f.grade === g ? "selected" : ""}>${g}</option>`).join("")}</select></label>
     <label class="field">Price looks<select id="f-pump"><option value="">Any</option>${["clean", "frothy", "pumped"].map(g => `<option ${f.pump === g ? "selected" : ""}>${g}</option>`).join("")}</select></label>
     <label class="field">Min price<input type="number" id="f-min" min="0" step="1" value="${esc(f.min)}"></label>
@@ -241,27 +247,27 @@ async function vScreen(el) {
   const draw = () => {
     const q = f.q.trim().toLowerCase(), col = COLS.find(c => c[0] === f.sort) || COLS[2];
     let rows = S.cards.filter(c => (!q || `${c.name} ${c.card_id} ${c.subject || ""} ${c.set_code}`.toLowerCase().includes(q)) && (!f.game || c.game_key === f.game)
-      && (!f.type || (f.type === "sealed" ? c.product_type !== "single" : c.product_type === "single")) && (!f.grade || c.grade === f.grade)
+      && (!f.type || (f.type === "sealed" ? c.product_type !== "single" : c.product_type === f.type)) && (!f.grade || c.grade === f.grade) && (f.score === "" || c.overall >= +f.score)
       && (!f.pump || S.sig[c.card_id]?.pump_label === f.pump) && (f.min === "" || c.clean_price >= +f.min) && (f.max === "" || c.clean_price <= +f.max));
     rows.sort((a, b) => { const x = col[2](a), y = col[2](b); return (!has(x) ? 1 : !has(y) ? -1 : typeof x === "string" ? x.localeCompare(y) * -f.dir : (x - y)) * f.dir; });
     const out = $("#screen-out");
     if (!rows.length) { out.innerHTML = `<div class="empty">No assets match these filters. Widen the price range or clear the filters.</div>`; return; }
-    out.innerHTML = `<div class="tablewrap"><table><thead><tr>${COLS.map(c => `<th class="${c[3] ? "num" : ""}" ${c[0] === f.sort ? `aria-sort="${f.dir < 0 ? "descending" : "ascending"}"` : ""}><button type="button" data-sort="${c[0]}">${c[1]}${c[0] === f.sort ? (f.dir < 0 ? " ▾" : " ▴") : ""}</button></th>`).join("")}</tr></thead>
+    out.innerHTML = `<div class="tablewrap"><table><thead><tr>${COLS.map(c => `<th class="${c[3] ? "num" : ""}" ${c[0] === f.sort ? `aria-sort="${f.dir < 0 ? "descending" : "ascending"}"` : ""}><button type="button" data-sort="${c[0]}">${c[1]}${c[0] === f.sort ? (f.dir < 0 ? " ▾" : " ▴") : ""}</button></th>`).join("")}${hasLinks() ? "<th>Check it yourself</th>" : ""}</tr></thead>
     <tbody>${rows.slice(0, f.shown).map(c => `<tr class="row" data-id="${esc(c.card_id)}">
       <td>${assetBtn(c.card_id, c.name, tagline(c))}</td><td>${slab(c.grade)}</td><td class="num">${c.overall.toFixed(0)}</td>
       <td class="num">${usd(c.clean_price)}</td><td class="num ${c._gap > .1 ? "bad" : ""}">${pct(c._gap, 0, true)}</td><td>${pump(S.sig[c.card_id])}</td>
-      <td class="num">${usd(c.cost_to_move, 0)}</td><td class="num">${has(c.days_to_sell) ? c.days_to_sell.toFixed(c.days_to_sell < 10 ? 1 : 0) : "–"}</td></tr>`).join("")}</tbody></table></div>
+      <td class="num">${usd(c.cost_to_move, 0)}</td><td class="num">${has(c.days_to_sell) ? c.days_to_sell.toFixed(c.days_to_sell < 10 ? 1 : 0) : "–"}</td>${hasLinks() ? `<td>${links(c.card_id, "stack")}</td>` : ""}</tr>`).join("")}</tbody></table></div>
     <div class="more"><span>Showing ${Math.min(f.shown, rows.length)} of ${rows.length}</span>${rows.length > f.shown ? `<button class="btn quiet" id="showmore">Show 60 more</button>` : ""}</div>`;
   };
   const set = (k, v) => { f[k] = v; f.shown = 60; draw(); };
   $("#f-q").oninput = e => set("q", e.target.value);
-  $("#f-game").onchange = e => set("game", e.target.value);
+  $("#f-score").oninput = e => set("score", e.target.value);
   $("#f-grade").onchange = e => set("grade", e.target.value);
   $("#f-pump").onchange = e => set("pump", e.target.value);
   $("#f-min").oninput = e => set("min", e.target.value);
   $("#f-max").oninput = e => set("max", e.target.value);
-  $("#f-type").onclick = e => { const b = e.target.closest("button"); if (!b) return; [...$("#f-type").children].forEach(x => x.setAttribute("aria-pressed", x === b)); set("type", b.dataset.v); };
-  $("#f-clear").onclick = () => { Object.assign(f, {q: "", game: "", type: "", grade: "", pump: "", min: "", max: ""}); vScreen(el); };
+  for (const k of ["game", "type"]) $("#f-" + k).onclick = e => { const b = e.target.closest("button"); if (!b) return; [...$("#f-" + k).children].forEach(x => x.setAttribute("aria-pressed", x === b)); set(k, b.dataset.v); };
+  $("#f-clear").onclick = () => { Object.assign(f, {q: "", game: "", type: "", grade: "", pump: "", min: "", max: "", score: ""}); vScreen(el); };
   $("#screen-out").onclick = e => {
     const s = e.target.closest("[data-sort]");
     if (s) { if (f.sort === s.dataset.sort) f.dir = -f.dir; else { f.sort = s.dataset.sort; f.dir = s.dataset.sort === "name" ? 1 : -1; } draw(); }
@@ -275,7 +281,7 @@ async function vPushed(el) {
   const rows = Object.values(S.sig).filter(g => g.pump_score >= 35).sort((a, b) => b.pump_score - a.pump_score);
   el.innerHTML = `<h1>Pushed prices</h1><p class="lede">Assets whose price looks moved by a few accounts or by talk, not by broad buying. A pump score of 60 or more reads as pumped, 35 to 59 as frothy. These are signs to check, not proof of intent.</p>` +
     (rows.length ? `<div class="cards">${rows.map(g => `<article class="item"><header><div>${assetBtn(g.card_id, g.name, tagline(g))}</div>${pump(g)}</header>
-      <div class="sub">Fair price ${usd(g.fair_price)}, lowest ask ${usd(g.lowest_ask)}</div><ul>${g.pump_reasons.map(r => `<li>${esc(r)}</li>`).join("")}</ul></article>`).join("")}</div>`
+      <div class="sub">Fair price ${usd(g.fair_price)}, lowest ask ${usd(g.lowest_ask)}</div><ul>${g.pump_reasons.map(r => `<li>${esc(r)}</li>`).join("")}</ul><div class="linkrow">${links(g.card_id)}</div></article>`).join("")}</div>`
       : `<div class="empty">Nothing scores 35 or higher right now.</div>`);
 }
 
@@ -286,7 +292,7 @@ async function vBuys(el) {
   el.innerHTML = `<h1>Would buy</h1><p class="lede">Assets that pass every filter and show at least one setup today. A setup is a reason the price might be behind the evidence. Each one is graded by the backtest, so trust the ones marked working over the rest.</p>` +
     (pos.would_buy.length ? `<div class="cards">${pos.would_buy.map(g => `<article class="item"><header><div>${assetBtn(g.card_id, g.name, tagline(g))}</div>${slab(g.grade)}</header>
       <div class="sub">Fair price ${usd(g.fair_price)}, lowest ask ${usd(g.lowest_ask)}, ${pump(g)}</div>
-      <ul>${Object.entries(g.setups).map(([k, why]) => `<li><strong>${esc(words(k))}</strong> ${st(g.setup_status?.[k] || "untested")}<br>${esc(why)}</li>`).join("")}</ul></article>`).join("")}</div>`
+      <ul>${Object.entries(g.setups).map(([k, why]) => `<li><strong>${esc(words(k))}</strong> ${st(g.setup_status?.[k] || "untested")}<br>${esc(why)}</li>`).join("")}</ul><div class="linkrow">${links(g.card_id)}</div></article>`).join("")}</div>`
       : `<div class="empty">Nothing passes the filters with a setup today. That is a normal answer.</div>`) +
     `<h2>When it would have bought</h2>` + (trades && trades.length ? `<p class="lede">Simulated positions from the backtest, valued at the fair price going in and coming out, with no fees. Held 45 days unless the price fell 20% or started to look pumped.</p>
     <div class="tablewrap"><table><thead><tr><th>Asset</th><th>Bought</th><th>Why</th><th class="num">In</th><th class="num">Out</th><th class="num">Result</th><th>Ended</th></tr></thead><tbody>
@@ -306,7 +312,7 @@ async function vCallouts(el) {
       <div class="sub">Shown ${usd(c.displayed_price)}, fair ${usd(c.clean_price)}, grade ${esc(c.grade)}</div>
       <ul>${c.evidence.map(r => `<li>${esc(r)}</li>`).join("")}</ul>
       <p class="sub" style="margin:8px 0">Would clear it: ${c.would_clear_it.map(esc).join("; ")}</p>
-      <button class="btn quiet" data-copy="${i}">Copy as a post</button></article>`).join("")}</div>` : `<div class="empty">Nothing in the default price band is worth calling out right now.</div>`);
+      <button class="btn quiet" data-copy="${i}">Copy as a post</button><div class="linkrow">${links(c.card_id)}</div></article>`).join("")}</div>` : `<div class="empty">Nothing in the default price band is worth calling out right now.</div>`);
   el.onclick = async e => {
     const b = e.target.closest("[data-copy]"); if (!b) return;
     try { await navigator.clipboard.writeText(post(rows[+b.dataset.copy])); b.textContent = "Copied"; } catch (err) { b.textContent = "Copy was blocked"; }
@@ -414,6 +420,7 @@ async function openAsset(id) {
   const comp = S.method?.components || {};
   const H = cols(hist);
   box.lastElementChild.outerHTML = `<p class="verdict">${esc(c.verdict)}</p>
+  ${c.links?.length ? `<p style="margin:0 0 14px">${links(id)}</p>` : ""}
   <dl class="kv"><div><dt>Fair price</dt><dd>${usd(c.clean_price)}</dd></div><div><dt>Shown price</dt><dd>${usd(c.naive_price)}</dd></div>
     <div><dt>Lowest ask</dt><dd>${usd(g?.lowest_ask)}</dd></div><div><dt>Cost to push it 50%</dt><dd>${usd(c.cost_to_move, 0)}</dd></div>
     <div><dt>Days to sell</dt><dd>${has(c.days_to_sell) ? c.days_to_sell.toFixed(1) : "–"}</dd></div><div><dt>30-day change</dt><dd>${pct(m.return_30d, 0, true)}</dd></div>

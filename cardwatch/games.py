@@ -107,6 +107,45 @@ def component_weights(base, key):
     return out
 
 
+# Where to check an asset yourself. "official" is the publisher's own card database; "listing" is a marketplace.
+# A card row can carry its own official_url and listing_url (exact pages); these search links are the fallback.
+LINKS = {
+    "one_piece": {"official": ("Bandai card list", "https://en.onepiece-cardgame.com/cardlist/?freewords={q}"),
+                  "listing": ("TCGplayer", "https://www.tcgplayer.com/search/one-piece-card-game/product?q={q}")},
+    "magic": {"official": ("Wizards Gatherer", "https://gatherer.wizards.com/Pages/Search/Default.aspx?name=+[{q}]"),
+              "listing": ("TCGplayer", "https://www.tcgplayer.com/search/magic/product?q={q}")},
+    "pokemon": {"official": ("Pokémon card database", "https://www.pokemon.com/us/pokemon-tcg/pokemon-cards?cardName={q}"),
+                "listing": ("TCGplayer", "https://www.tcgplayer.com/search/pokemon/product?q={q}")},
+    "sports": {"official": None,          # no single publisher database covers sports cards
+               "listing": ("eBay", "https://www.ebay.com/sch/i.html?_nkw={q}")},
+    "default": {"official": None, "listing": ("eBay", "https://www.ebay.com/sch/i.html?_nkw={q}")},
+}
+
+
+def _web(url):
+    u = str(url or "").strip()
+    return u if u.lower().startswith(("https://", "http://")) else ""
+
+
+def links_for(card):
+    """Two links per asset: the publisher's page and a place it is listed for sale.
+    exact=True means the row supplied the page itself; False means it is a search for the name."""
+    from urllib.parse import quote_plus
+    prof = LINKS.get(card.get("game_key") or game_key(card.get("game")), LINKS["default"])
+    sealed = (card.get("product_type") or "single") != "single"
+    official_q = quote_plus(str(card.get("subject") or card.get("name") or "")) if not sealed else ""
+    listing_q = quote_plus(" ".join(str(card.get(k) or "") for k in ("name", "set_code")).strip())
+    out = []
+    for kind, q in (("official", official_q), ("listing", listing_q)):
+        own = _web(card.get(f"{kind}_url"))
+        if own:
+            host = own.split("/")[2].removeprefix("www.")
+            out.append({"kind": kind, "label": host, "url": own, "exact": True})
+        elif prof[kind] and q:
+            out.append({"kind": kind, "label": prof[kind][0], "url": prof[kind][1].format(q=q), "exact": False})
+    return out
+
+
 def describe():
     return [{"key": k, "label": p["label"], "weight_multipliers": p["weight_x"], "event_risks": p["severity"],
              "default_callout_price_band": list(p["price_band"]), "play_signal": p["play_noun"],
