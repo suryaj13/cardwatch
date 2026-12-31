@@ -282,4 +282,4 @@ looked like for each score band. A useful score shows smaller swings and fewer s
     cardwatch/pipeline.py   runs all of the above
     cardwatch/api.py        FastAPI read API
     cardwatch/cli.py        command line
-    tests/                  51 tests
+    tests/                  52 tests

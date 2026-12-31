@@ -92,6 +92,8 @@ tbody tr.row{cursor:pointer}tbody tr.row:hover{background:var(--paper)}
 .pill.not{background:var(--bad-soft);color:var(--bad)}
 .ext{color:var(--accent);text-decoration:underline;text-underline-offset:2px;white-space:nowrap;font-size:.87rem}
 .ext+.ext{margin-left:14px}.ext.stack{display:block;margin:0}.linkrow{margin-top:8px}
+.assetrow{display:flex;align-items:center;gap:10px}.thumb{width:34px;height:47px;flex:none;object-fit:contain;border-radius:3px;background:var(--paper)}
+.cardpic{float:right;margin:0 0 12px 18px;width:200px;max-width:42%}.cardpic img{width:100%;border-radius:8px;display:block;background:var(--surface)}.cardpic figcaption{font-size:.75rem;color:var(--muted);margin-top:4px}
 .more{display:flex;justify-content:space-between;align-items:center;margin-top:10px;font-size:.87rem;color:var(--muted)}
 .empty{background:var(--surface);border:1px dashed var(--line);border-radius:8px;padding:28px;color:var(--muted);max-width:70ch}
 .empty code,code{background:var(--paper);border-radius:4px;padding:1px 5px;font-size:.88em}
@@ -211,8 +213,9 @@ const notice = () => S.simulated ? `<div class="notice" role="note"><strong>Simu
 const slab = (g, big) => `<span class="slab g${esc(g)}${big ? " big" : ""}" title="Grade ${esc(g)}">${esc(g)}</span>`;
 const pump = g => g ? `<span class="pill ${esc(g.pump_label)}">${esc(g.pump_label)} ${Math.round(g.pump_score)}</span>` : `<span class="muted">–</span>`;
 const tagline = c => [c.game, c.set_code, c.product_type && c.product_type !== "single" ? TYPE[c.product_type] || c.product_type : c.variant].filter(Boolean).map(esc).join(" / ");
-const assetBtn = (id, name, sub) => `<button class="asset" data-open="${esc(id)}">${esc(name)}<span class="sub"><br>${sub}</span></button>`;
+const assetBtn = (id, name, sub) => `<span class="assetrow">${pic(S.byId[id], "thumb")}<button class="asset" data-open="${esc(id)}">${esc(name)}<span class="sub"><br>${sub}</span></button></span>`;
 const links = (id, cls = "") => (S.byId[id]?.links || []).map(l => `<a class="ext ${cls}" href="${esc(l.url)}" target="_blank" rel="noopener noreferrer" title="${l.exact ? "" : "Search for this name on "}${esc(l.label)}">${l.kind === "official" ? "Official page" : "Listings"}<span class="sub"> ${l.exact ? "" : "search, "}${esc(l.label)}</span></a>`).join("");
+const pic = (c, cls) => c?.image ? `<img class="${cls}" src="${esc(c.image.url)}" alt="${cls === "thumb" ? "" : esc(c.name)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.closest('figure')?.remove();this.remove()">` : "";
 const bar = v => `<div class="bar" role="img" aria-label="${Math.round(v)} out of 100"><i style="width:${Math.max(0, Math.min(100, v))}%"></i></div>`;
 document.addEventListener("click", e => {
   const o = e.target.closest("[data-open]");
@@ -419,9 +422,9 @@ async function openAsset(id) {
   const g = d?.signals || S.sig[id], m = c.metrics || {}, cs = c.case || {for: [], against: []}, sealed = c.product_type !== "single";
   const comp = S.method?.components || {};
   const H = cols(hist);
-  box.lastElementChild.outerHTML = `<p class="verdict">${esc(c.verdict)}</p>
+  box.lastElementChild.outerHTML = `${c.image ? `<figure class="cardpic">${pic(c, "full")}<figcaption>Picture from ${esc(c.image.source)}</figcaption></figure>` : ""}<p class="verdict">${esc(c.verdict)}</p>
   ${c.links?.length ? `<p style="margin:0 0 14px">${links(id)}</p>` : ""}
-  <dl class="kv"><div><dt>Fair price</dt><dd>${usd(c.clean_price)}</dd></div><div><dt>Shown price</dt><dd>${usd(c.naive_price)}</dd></div>
+  <dl class="kv" style="clear:both"><div><dt>Fair price</dt><dd>${usd(c.clean_price)}</dd></div><div><dt>Shown price</dt><dd>${usd(c.naive_price)}</dd></div>
     <div><dt>Lowest ask</dt><dd>${usd(g?.lowest_ask)}</dd></div><div><dt>Cost to push it 50%</dt><dd>${usd(c.cost_to_move, 0)}</dd></div>
     <div><dt>Days to sell</dt><dd>${has(c.days_to_sell) ? c.days_to_sell.toFixed(1) : "–"}</dd></div><div><dt>30-day change</dt><dd>${pct(m.return_30d, 0, true)}</dd></div>
     ${sealed ? `<div><dt>Worth opened</dt><dd>${usd(m.rip_value)}</dd></div><div><dt>Sealed premium</dt><dd>${pct(m.sealed_premium, 0, true)}</dd></div><div><dt>Print status</dt><dd>${m.in_print === true ? "In print" : m.in_print === false ? "Out of print" : "–"}</dd></div>` : ""}</dl>

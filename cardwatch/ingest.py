@@ -5,6 +5,9 @@ Required files and columns:
                                            print_run, rookie; see games.py)
                  official_url = the publisher's own page for the card, listing_url = where it is listed for
                  sale. Both optional; without them the app links to a search for the name instead.
+                 image_url = a picture of the card on a source you trust (https only). Or give tcgplayer_id
+                 (TCGplayer product id, any game) or scryfall_id (Magic) and the picture link is worked out.
+                 The web app loads pictures from that source when viewed; no image files are stored here.
                  Sealed product goes in the same file: product_type = pack | box | case (default single),
                  packs = packs inside (1 for a pack), in_print = 1 if still being printed, 0 if not.
   set_contents.csv  set_code, game, card_id, pull_rate    (expected copies of that single per pack; lets the

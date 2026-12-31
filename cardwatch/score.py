@@ -464,7 +464,7 @@ def normalize_cards(cards):
     c = cards.copy()
     for col, default in (("game", ""), ("set_code", ""), ("rarity", ""), ("subject", ""), ("variant", ""),
                          ("reprintable", 1), ("print_run", np.nan), ("rookie", 0), ("product_type", "single"),
-                         ("packs", np.nan), ("in_print", np.nan), ("official_url", ""), ("listing_url", "")):
+                         ("packs", np.nan), ("in_print", np.nan), ("official_url", ""), ("listing_url", ""), ("image_url", ""), ("tcgplayer_id", ""), ("scryfall_id", "")):
         if col not in c.columns:
             c[col] = default
     for col in ("game", "set_code", "rarity", "subject", "variant"):

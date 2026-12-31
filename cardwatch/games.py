@@ -146,6 +146,27 @@ def links_for(card):
     return out
 
 
+def image_for(card):
+    """A picture of the asset, loaded by the page straight from its source. Nothing is copied or re-hosted.
+    Uses the row's own image_url, else a marketplace product id, else a Scryfall id (Magic). None if unknown."""
+    own = _web(card.get("image_url"))
+    if own.startswith("https://"):
+        return {"url": own, "source": own.split("/")[2].removeprefix("www.")}
+    def ident(key, pattern):
+        v = card.get(key)
+        v = "" if v is None or v != v else str(v).strip()
+        if v.endswith(".0"):
+            v = v[:-2]
+        return v if re.fullmatch(pattern, v) else ""
+    tcg = ident("tcgplayer_id", r"\d{1,12}")
+    if tcg:
+        return {"url": f"https://product-images.tcgplayer.com/fit-in/437x437/{tcg}.jpg", "source": "TCGplayer"}
+    sf = ident("scryfall_id", r"[0-9a-fA-F-]{36}")
+    if sf:
+        return {"url": f"https://api.scryfall.com/cards/{sf}?format=image&version=normal", "source": "Scryfall"}
+    return None
+
+
 def describe():
     return [{"key": k, "label": p["label"], "weight_multipliers": p["weight_x"], "event_risks": p["severity"],
              "default_callout_price_band": list(p["price_band"]), "play_signal": p["play_noun"],

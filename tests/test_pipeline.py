@@ -815,3 +815,16 @@ def test_card_rows_carry_links(multi_db):
     rows = TestClient(create_app(multi_db)).get("/cards?limit=500").json()
     assert all(any(l["kind"] == "listing" for l in r["links"]) for r in rows)
     assert all(l["url"].startswith("https://") for r in rows for l in r["links"])
+
+
+def test_card_pictures_come_from_a_named_source_and_only_when_known(multi_db):
+    from cardwatch.games import image_for
+    assert image_for({"name": "Card 0001", "game": "Magic"}) is None                      # never guessed from a name
+    assert image_for({"image_url": "http://plain.example/x.png"}) is None                 # https only
+    assert image_for({"image_url": "https://cards.scryfall.io/normal/a.jpg"}) == {"url": "https://cards.scryfall.io/normal/a.jpg", "source": "cards.scryfall.io"}
+    assert image_for({"tcgplayer_id": 123456.0})["url"] == "https://product-images.tcgplayer.com/fit-in/437x437/123456.jpg"
+    assert image_for({"tcgplayer_id": "12/../x"}) is None
+    sf = image_for({"scryfall_id": "0000579f-7b35-4ed3-b44c-db2a538066fe"})
+    assert sf["source"] == "Scryfall" and "format=image" in sf["url"]
+    rows = TestClient(create_app(multi_db)).get("/cards?limit=5").json()
+    assert all(r["image"] is None for r in rows)                                          # simulated cards have no picture
