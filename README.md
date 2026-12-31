@@ -3,6 +3,14 @@
 Research tool for someone deciding which trading cards are worth holding. It covers One Piece, Magic,
 Pokémon and sports cards with one pipeline and a profile per game. For every card it produces:
 
+**Web app.** `cardwatch serve --db market.db` opens it at http://127.0.0.1:8000: a screener, pushed prices,
+what the model would buy, callouts, collection grading and the track record, with a detail panel per asset.
+`cardwatch export-ui out --db market.db` saves the same app with a frozen copy of the data, to host as static files.
+
+**Singles and sealed product.** Packs, boxes and cases are scored as assets next to singles (`product_type` in
+`cards.csv`). With a `set_contents.csv` of pull rates, each sealed product also gets a rip value (what its
+contents average when opened), a sealed premium, and a `below_rip_value` setup.
+
 1. **A clean price** that a handful of sales can't move, shown next to the naive price most sites display.
 2. **A score out of 100 and a grade**, made of four parts you can inspect: hard to move, real demand,
    easy to sell, steady price. 33 components sit underneath, each returned with its raw number.

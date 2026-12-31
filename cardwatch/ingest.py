@@ -3,6 +3,10 @@
 Required files and columns:
   cards.csv      card_id, name            (optional: game, set_code, rarity, subject, variant, reprintable,
                                            print_run, rookie; see games.py)
+                 Sealed product goes in the same file: product_type = pack | box | case (default single),
+                 packs = packs inside (1 for a pack), in_print = 1 if still being printed, 0 if not.
+  set_contents.csv  set_code, game, card_id, pull_rate    (expected copies of that single per pack; lets the
+                 model work out what a pack or box is worth opened)
   listings.csv   card_id, date, seller_id, price     (optional: venue, qty, seller_age_days)
                  one row per live listing per daily snapshot
   sales.csv      card_id, date, price     (optional: venue, qty, buyer_id, seller_id, status = settled|cancelled)
@@ -28,9 +32,10 @@ OPTIONAL = {"buylist": ["card_id", "date", "price"],
             "calendar": ["card_id", "date", "kind", "probability", "note"],
             "population": ["card_id", "date", "graded_total"],
             "sentiment_sources": ["card_id", "date", "source", "mentions", "unique_authors", "tone"],
-            "search_interest": ["card_id", "date", "search_interest"]}
+            "search_interest": ["card_id", "date", "search_interest"],
+            "set_contents": ["set_code", "game", "card_id", "pull_rate"]}
 DEFAULTS = {"cards": {"game": "", "set_code": "", "rarity": "", "subject": "", "variant": "", "reprintable": 1,
-                      "print_run": None, "rookie": 0},
+                      "print_run": None, "rookie": 0, "product_type": "single", "packs": None, "in_print": None},
             "listings": {"venue": "unknown", "qty": 1, "seller_age_days": 9999},
             "sales": {"venue": "unknown", "qty": 1, "buyer_id": None, "seller_id": None, "status": "settled"},
             "sentiment": {"tone": float("nan"), "manip_mentions": 0}}

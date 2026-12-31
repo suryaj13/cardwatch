@@ -4,7 +4,8 @@
   cardwatch simulate --db market.db    write a synthetic market to a database
   cardwatch ingest DIR --db market.db  load real data from CSVs (see cardwatch/ingest.py)
   cardwatch run --db market.db         compute prices, spikes, scores and the scorecard
-  cardwatch serve --db market.db       start the JSON API on http://127.0.0.1:8000
+  cardwatch serve --db market.db       start the web app and JSON API on http://127.0.0.1:8000
+cardwatch export-ui out --db market.db    save the web app with a frozen copy of the data (no server needed)
   cardwatch portfolio my.csv --db market.db    grade a collection exported from Collectr or similar
   cardwatch sentiment --db market.db --config sentiment.toml --since 2026-10-01
                                        pull chatter from every configured source and rebuild the sentiment tables
@@ -210,6 +211,7 @@ def main(argv=None):
     p.add_argument("--game", default="", help="one_piece, magic, pokemon or sports; default all, each in its own price band")
     p.add_argument("--top", type=int, default=15); p.add_argument("--md"); p.add_argument("--json", action="store_true")
     p = sub.add_parser("portfolio"); p.add_argument("csv"); p.add_argument("--db", default="market.db"); p.add_argument("--json", action="store_true")
+    p = sub.add_parser("export-ui"); p.add_argument("out"); p.add_argument("--db", default="market.db")
     p = sub.add_parser("sample-collection"); p.add_argument("out"); p.add_argument("--db", default="market.db")
     p.add_argument("--cards", type=int, default=25); p.add_argument("--seed", type=int, default=1)
     a = ap.parse_args(argv)
@@ -325,6 +327,10 @@ def main(argv=None):
         print("\nTop holdings:")
         for h in rep_["holdings"][:8]:
             print(f"  {h['name']:<12} x{h['qty']:<3.0f} ${h['value']:>9,.2f}  {h['weight']:>5.1%}  grade {h['grade']}  exit ~{h['exit_days']} days")
+    elif a.cmd == "export-ui":
+        from .export import export_snapshot
+        r = export_snapshot(a.db, a.out)
+        print(f"wrote {r['dir']}/index.html and snapshot.json ({r['assets']} assets, {r['bytes'] / 1e6:.1f} MB)")
     elif a.cmd == "serve":
         import uvicorn
         from .api import create_app

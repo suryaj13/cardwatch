@@ -13,6 +13,7 @@
      stores_lead         store buylist rising faster than the market price
      confirmed_breakout  a recent spike the detector labelled organic, confirmed by the clean price
      fixed_supply        can't be reprinted or serial numbered, with chatter broadening
+     below_rip_value     a sealed pack or box priced under what its contents average when opened
    A setup only becomes a "would buy" if the card passes every filter: not pumped, some real
    trading activity, no near-term event risk, decent quality.
 
@@ -37,6 +38,7 @@ SETUPS = {
     "stores_lead": "stores are raising what they pay faster than the market price is moving",
     "confirmed_breakout": "a recent spike looks like real demand and the clean price confirmed it",
     "fixed_supply": "supply is capped and more people are talking about it",
+    "below_rip_value": "a sealed product costs less than its contents are worth on average",
 }
 
 
@@ -92,7 +94,7 @@ def pump_score(r, m, prof, spike=None, alerts=None):
     if runup is not None and runup >= 0.25 and not repricing:
         weak = []
         ds = m.get("deck_share")
-        if ds is not None and ds < 0.01:
+        if ds is not None and ds < 0.01 and m.get("product_type", "single") == "single":
             weak.append(f"no {prof['play_noun']}")
         b2p = m.get("buylist_to_price")
         if b2p is not None and b2p * clean / shown < 0.45:
@@ -112,7 +114,7 @@ def find_setups(r, m, spike=None):
     ret = m.get("return_30d")
     flat = ret is not None and ret <= 0.10
     play = m.get("deck_share_change_30d")
-    if play is not None and play >= 0.03 and flat:
+    if play is not None and play >= 0.03 and flat and m.get("product_type", "single") == "single":
         out["play_before_price"] = f"use index up {play * 100:.0f} points in 30 days, price {ret:+.0%}"
     drain = m.get("supply_trend_30d")
     if drain is not None and drain <= -0.20 and (m.get("repeat_buyer_share") or 0) < 0.3 and ret is not None and ret <= 0.15:
@@ -126,6 +128,9 @@ def find_setups(r, m, spike=None):
     if capped and (m.get("mention_trend_30d") or 0) >= 0.3 and (m.get("chatter_breadth") or 0) >= 0.6:
         cap = f"only {int(m['print_run']):,} exist" if m.get("print_run") else "can never be reprinted"
         out["fixed_supply"] = f"{cap}; chatter up {m['mention_trend_30d']:.0%} from many accounts"
+    prem = m.get("sealed_premium")
+    if m.get("product_type", "single") != "single" and prem is not None and prem <= -0.15:
+        out["below_rip_value"] = f"sealed at {-prem:.0%} under the ${m['rip_value']:,.2f} its contents average opened"
     return out
 
 

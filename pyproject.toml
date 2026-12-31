@@ -19,3 +19,6 @@ cardwatch = "cardwatch.cli:main"
 
 [tool.setuptools]
 packages = ["cardwatch"]
+
+[tool.setuptools.package-data]
+cardwatch = ["web/*.html"]

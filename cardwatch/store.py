@@ -3,7 +3,7 @@ import json
 import sqlite3
 import pandas as pd
 
-INPUT_TABLES = ["cards", "listings", "sales", "buylist", "sentiment", "play", "calendar", "population", "sentiment_sources", "search_interest", "truth"]
+INPUT_TABLES = ["cards", "listings", "sales", "buylist", "sentiment", "play", "calendar", "population", "sentiment_sources", "search_interest", "set_contents", "truth"]
 INDEXES = {"listings": ["card_id", "date"], "sales": ["card_id", "date"], "daily": ["card_id", "date"],
            "sales_marked": ["card_id"], "spikes": ["card_id"], "scores": ["card_id"], "score_history": ["card_id"], "alerts": ["card_id"],
            "backtest_panel": ["card_id"], "signals": ["card_id"], "trades": ["card_id"]}

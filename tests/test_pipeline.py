@@ -11,7 +11,7 @@ from cardwatch.simulate import simulate
 
 @pytest.fixture(scope="module")
 def market():
-    return simulate(n_cards=60, days=130, seed=3, games=("one_piece",))
+    return simulate(n_cards=60, days=130, seed=3, games=("one_piece",), sealed=0)
 
 
 @pytest.fixture(scope="module")
@@ -314,11 +314,11 @@ def test_game_rules_change_the_case(multi, multi_result):
 def test_filters_and_game_endpoints(multi_db):
     c = TestClient(create_app(multi_db))
     games = {g["key"]: g for g in c.get("/games").json()}
-    assert set(games) == {"one_piece", "magic", "pokemon", "sports"} and all(g["cards"] == 20 for g in games.values())
-    pk = c.get("/cards?game=Pokémon&limit=500").json()
-    assert len(pk) == 20 and all(x["game_key"] == "pokemon" for x in pk)
+    assert set(games) == {"one_piece", "magic", "pokemon", "sports"} and all(g["cards"] >= 20 for g in games.values())
+    pk = c.get("/cards?game=Pokémon&product_type=single&limit=500").json()
+    assert len(pk) == 20 and all(x["game_key"] == "pokemon" and x["product_type"] == "single" for x in pk)
     f = c.get("/filters?game=sports").json()
-    assert f["variant"] and all(v in ("Raw", "PSA 9", "PSA 10", "BGS 9.5") for v in f["variant"])
+    assert f["variant"] and all(v in ("Raw", "PSA 9", "PSA 10", "BGS 9.5", "Sealed") for v in f["variant"])
     v = f["variant"][0]
     got = c.get(f"/cards?game=sports&variant={v}&limit=500").json()
     assert got and all(x["variant"] == v and x["game_key"] == "sports" for x in got)
@@ -700,3 +700,98 @@ def test_simulated_market_has_multi_source_chatter(result):
     m = [json.loads(x) for x in result["scores"].metrics]
     assert any(len(x["sources_active"]) >= 2 for x in m) and any(x["search_trend"] is not None for x in m)
     assert all(isinstance(x["sources_rising"], list) for x in m)
+
+
+# ---------------- sealed product: packs and boxes as assets ----------------
+@pytest.fixture(scope="module")
+def sealed_market():
+    return simulate(n_cards=80, days=120, seed=11, games=("one_piece", "pokemon"), sealed=12)
+
+
+@pytest.fixture(scope="module")
+def sealed_result(sealed_market):
+    return run(sealed_market)
+
+
+def test_rip_value_is_packs_times_expected_contents(sealed_market, sealed_result):
+    cards, daily = sealed_result["cards"].set_index("card_id"), sealed_result["daily"]
+    sealed = cards[cards.product_type != "single"]
+    assert len(sealed) >= 4 and set(sealed.product_type) <= {"pack", "box"}
+    last = daily[daily.date == daily.date.max()].set_index("card_id")
+    cid = sealed.index[0]
+    members = sealed_market["set_contents"].merge(sealed_result["cards"][["card_id", "game_key"]], on="card_id")
+    mine = members[(members.set_code == sealed.at[cid, "set_code"]) & (members.game_key == sealed.at[cid, "game_key"])]
+    want = sealed.at[cid, "packs"] * sum(r.pull_rate * last.at[r.card_id, "clean_price"] for r in mine.itertuples())
+    assert abs(last.at[cid, "rip_value"] - want) < 1e-6
+    assert last.loc[cards[cards.product_type == "single"].index, "rip_value"].isna().all()       # singles have no rip value
+    packs = sealed[sealed.product_type == "pack"]
+    assert (packs.packs == 1).all()
+
+
+def test_sealed_product_is_scored_and_explained(sealed_result):
+    cards = sealed_result["cards"].set_index("card_id")
+    sc = sealed_result["scores"].set_index("card_id")
+    for cid in cards[cards.product_type != "single"].index:
+        m, case = json.loads(sc.at[cid, "metrics"]), json.loads(sc.at[cid, "case"])
+        comps = json.loads(sc.at[cid, "components"])
+        assert m["product_type"] in ("pack", "box") and m["rip_value"] > 0 and m["sealed_premium"] is not None
+        assert abs(m["sealed_premium"] - (sc.at[cid, "clean_price"] / m["rip_value"] - 1)) < 0.01
+        assert comps["demand_is_real"]["play_demand"] is None
+        text = " ".join(case["for"] + case["against"])
+        assert ("opened" in text) and ("in print" in text or "out of print" in text) and "tournament" not in text
+        assert 0 <= sc.at[cid, "overall"] <= 100
+    single = cards[cards.product_type == "single"].index[0]
+    assert json.loads(sc.at[single, "metrics"])["rip_value"] is None
+
+
+def test_below_rip_value_setup_only_fires_on_cheap_sealed(sealed_result):
+    cards = sealed_result["cards"].set_index("card_id")
+    sig = sealed_result["signals"].set_index("card_id"); sc = sealed_result["scores"].set_index("card_id")
+    for cid in sig.index:
+        fired = "below_rip_value" in json.loads(sig.at[cid, "setups"])
+        m = json.loads(sc.at[cid, "metrics"])
+        assert fired == (cards.at[cid, "product_type"] != "single" and m["sealed_premium"] is not None and m["sealed_premium"] <= -0.15)
+
+
+def test_product_type_filters_and_collection_split(tmp_path, sealed_market, sealed_result):
+    from cardwatch.portfolio import grade_csv
+    path = str(tmp_path / "s.db")
+    con = store.connect(path)
+    for name, df in sealed_market.items():
+        store.save(con, name, df)
+    con.close()
+    run_db(path)
+    c = TestClient(create_app(path))
+    sealed = c.get("/cards?product_type=sealed&limit=500").json()
+    boxes = c.get("/cards?product_type=box&limit=500").json()
+    singles = c.get("/cards?product_type=single&limit=500").json()
+    assert sealed and all(x["product_type"] != "single" for x in sealed) and all(x["product_type"] == "box" for x in boxes)
+    assert len(singles) == 80 and len(sealed) + len(singles) == len(c.get("/cards?limit=500").json())
+    assert "box" in c.get("/filters").json()["product_type"] or "pack" in c.get("/filters").json()["product_type"]
+    assert all(x["product_type"] != "single" for x in c.get("/screen?product_type=sealed").json())
+    rows = "card_id,qty\n" + f"{sealed[0]['card_id']},2\n{singles[0]['card_id']},1\n"
+    rep, _ = grade_csv(rows, sealed_result["scores"], sealed_market["cards"])
+    assert set(rep["by_product_type"]) == {"single", sealed[0]["product_type"]}
+    held = next(h for h in rep["holdings"] if h["card_id"] == sealed[0]["card_id"])
+    assert held["rip_value_each"] > 0
+
+
+def test_web_app_is_served_and_exports_without_account_ids(tmp_path, sealed_market):
+    from cardwatch.export import export_snapshot
+    path = str(tmp_path / "w.db")
+    con = store.connect(path)
+    for name, df in sealed_market.items():
+        store.save(con, name, df)
+    con.close()
+    run_db(path)
+    r = TestClient(create_app(path)).get("/")
+    assert r.status_code == 200 and "<title>cardwatch</title>" in r.text
+    info = export_snapshot(path, tmp_path / "site", sample_holdings=8)
+    text = (tmp_path / "site" / "snapshot.json").read_text()
+    snap = json.loads(text)
+    assert (tmp_path / "site" / "index.html").exists() and info["assets"] == len(snap["/cards?limit=500&offset=0"])
+    assert "buyer_id" not in text and "seller_id" not in text
+    cid = snap["/cards?limit=500&offset=0"][0]["card_id"]
+    h = snap[f"/cards/{cid}/history"]
+    assert len(h["date"]) == len(h["clean"]) == len(h["shown"]) == len(h["ask"]) > 0
+    assert snap["/portfolios/sample"]["grade"] in "ABCDF" and "signals" in snap[f"/cards/{cid}"]

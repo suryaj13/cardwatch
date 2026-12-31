@@ -28,7 +28,7 @@ def run(tables, weights=None, setup_status=None):
     marked["day"] = marked["date"].map(dpos)
     prices = grid.merge(prices, on=["card_id", "date"], how="left")
     prices[["n_counted", "confidence"]] = prices[["n_counted", "confidence"]].fillna(0)
-    daily = build_daily(tables, prices, marked, dpos)
+    daily = build_daily({**tables, "cards": cards}, prices, marked, dpos)
     daily_by = {cid: g.reset_index(drop=True) for cid, g in daily.groupby("card_id", sort=False)}
     calendar = tables.get("calendar")
     if calendar is None or calendar.empty:

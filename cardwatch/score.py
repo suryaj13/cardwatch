@@ -128,6 +128,9 @@ def score_cards(daily_by, spikes, calendar, dates, marked, cards, asof_i=None, w
         gk = key_of.get(cid, "default"); prof = PROFILES[gk]
         reprintable = bool(attr.at[cid, "reprintable"]) if cid in attr.index else True
         print_run = attr.at[cid, "print_run"] if cid in attr.index and attr.at[cid, "print_run"] == attr.at[cid, "print_run"] else None
+        ptype = attr.at[cid, "product_type"] if cid in attr.index else "single"
+        is_sealed = ptype != "single"
+        in_print = attr.at[cid, "in_print"] if cid in attr.index and attr.at[cid, "in_print"] == attr.at[cid, "in_print"] else None
         ws = win.loc[cid] if cid in win.index else pd.Series(dtype=float)
         get = lambda k: float(ws[k]) if k in ws.index and ws[k] == ws[k] else None
         sold = w["settled_qty"].sum(); orders = w["orders"].sum()
@@ -199,6 +202,8 @@ def score_cards(daily_by, spikes, calendar, dates, marked, cards, asof_i=None, w
             "moves_with_set": _clip(1 - abs(idio) / 0.4) if idio is not None else None,
             "graded_supply_steady": _clip(1 - pop_growth / 0.3) if pop_growth is not None else None,
         }
+        if is_sealed:
+            demand["play_demand"] = None            # nobody plays a sealed box; its demand shows up in the other signals
         comps = {"hard_to_move": hard, "demand_is_real": demand, "easy_to_sell": sell, "price_is_steady": steady}
         subs = {k: _mean(v, cw_by[gk][k]) for k, v in comps.items()}
         have = {k: v for k, v in subs.items() if v is not None}
@@ -296,7 +301,26 @@ def score_cards(daily_by, spikes, calendar, dates, marked, cards, asof_i=None, w
             con.append(f"search interest is down {-search_trend:.0%}")
         if manip_talk and manip_talk >= 3:
             con.append(f"{manip_talk} posts this month call it a buyout, pump or manipulation")
-        if x["deck_share"] == x["deck_share"]:
+        rip = x["rip_value"] if "rip_value" in g.columns and x["rip_value"] == x["rip_value"] and x["rip_value"] > 0 else None
+        premium = clean / rip - 1 if rip and clean else None
+        rip_then = g["rip_value"].iloc[-1 - WINDOW] if rip and len(g) > WINDOW else np.nan
+        clean_then = g["clean_price"].iloc[-1 - WINDOW] if len(g) > WINDOW else np.nan
+        premium_change = (premium - (clean_then / rip_then - 1)) if premium is not None and rip_then == rip_then and rip_then > 0 and clean_then == clean_then else None
+        if is_sealed:
+            if premium is not None:
+                if premium <= -0.10:
+                    pro.append(f"sealed for ${clean:,.2f}, but the contents average ${rip:,.2f} opened: {-premium:.0%} below rip value")
+                elif premium >= 1.0:
+                    con.append(f"priced at {premium + 1:.1f}x what the contents average opened (${rip:,.2f}): all the value is in it staying sealed")
+                else:
+                    pro.append(f"contents average ${rip:,.2f} opened, so the sealed premium is a modest {premium:+.0%}")
+                if premium_change is not None and premium_change >= 0.15:
+                    con.append(f"the sealed premium widened {premium_change * 100:.0f} points in 30 days without the contents rising to match")
+            if in_print == 0:
+                pro.append("out of print: no new sealed supply is being made")
+            elif in_print == 1:
+                con.append("still in print: more sealed supply can arrive at retail price")
+        if x["deck_share"] == x["deck_share"] and not is_sealed:
             if x["deck_share"] >= 0.05:
                 up = f", up {play_change * 100:.0f} points in 30 days" if play_change and play_change >= 0.02 else ""
                 pro.append(prof["play_pro"].format(x=x["deck_share"]) + up)
@@ -358,6 +382,8 @@ def score_cards(daily_by, spikes, calendar, dates, marked, cards, asof_i=None, w
             "chatter_breadth": _num(breadth), "deck_share_change_30d": _num(play_change),
             "print_run": _num(print_run, 0), "reprintable": reprintable, "buylist_change_30d": _num(buylist_change),
             "sources_active": active, "sources_rising": rising, "search_trend": _num(search_trend),
+            "product_type": ptype, "rip_value": _num(rip, 2), "sealed_premium": _num(premium),
+            "sealed_premium_change_30d": _num(premium_change), "in_print": None if in_print is None else bool(in_print),
             "manipulation_talk_30d": manip_talk,
         }
         rows.append({
@@ -437,7 +463,8 @@ def normalize_cards(cards):
     """Fill optional card columns and add game_key so every later step can rely on them."""
     c = cards.copy()
     for col, default in (("game", ""), ("set_code", ""), ("rarity", ""), ("subject", ""), ("variant", ""),
-                         ("reprintable", 1), ("print_run", np.nan), ("rookie", 0)):
+                         ("reprintable", 1), ("print_run", np.nan), ("rookie", 0), ("product_type", "single"),
+                         ("packs", np.nan), ("in_print", np.nan)):
         if col not in c.columns:
             c[col] = default
     for col in ("game", "set_code", "rarity", "subject", "variant"):
@@ -445,6 +472,10 @@ def normalize_cards(cards):
     c["reprintable"] = pd.to_numeric(c["reprintable"], errors="coerce").fillna(1).astype(int)
     c["rookie"] = pd.to_numeric(c["rookie"], errors="coerce").fillna(0).astype(int)
     c["print_run"] = pd.to_numeric(c["print_run"], errors="coerce")
+    c["packs"] = pd.to_numeric(c["packs"], errors="coerce")
+    c["in_print"] = pd.to_numeric(c["in_print"], errors="coerce")
+    c["product_type"] = c["product_type"].fillna("single").astype(str).str.lower().str.strip().replace({"": "single"})
+    c.loc[(c["product_type"] == "pack") & c["packs"].isna(), "packs"] = 1
     c["game_key"] = c["game"].map(game_key)
     return c
 

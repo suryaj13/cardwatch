@@ -35,7 +35,8 @@ KINDS = ["none", "organic", "buyout", "ghost", "fakecomp"]
 KIND_P = [0.50, 0.20, 0.12, 0.08, 0.10]
 
 
-def simulate(n_cards=200, days=150, seed=7, start="2026-08-01", games=("one_piece", "magic", "pokemon", "sports")):
+def simulate(n_cards=200, days=150, seed=7, start="2026-08-01", games=("one_piece", "magic", "pokemon", "sports"), sealed=None):
+    """sealed: number of sealed products (packs and boxes) to add on top of n_cards singles; default n_cards // 10."""
     rng = np.random.default_rng(seed)
     idx = pd.date_range(start, periods=days)
     dates = idx.strftime("%Y-%m-%d").to_numpy()
@@ -46,7 +47,10 @@ def simulate(n_cards=200, days=150, seed=7, start="2026-08-01", games=("one_piec
     cards, buylist, sent, play_rows, cal, truth, pop_rows, src_rows, search_rows = [], [], [], [], [], [], [], [], []
     SRC = np.array(["reddit", "youtube", "forums"])
 
-    for c in range(n_cards):
+    n_sealed = n_cards // 10 if sealed is None else sealed
+    set_singles, set_rates, contents = {}, {}, []
+    for c in range(n_cards + n_sealed):
+        is_sealed = c >= n_cards
         gkey = games[c % len(games)]; G = GAME_SIM[gkey]
         cid = f"{G['prefix']}-{c:04d}"
         rarity = str(rng.choice(G["rarities"])); variant = str(rng.choice(G["variants"]))
@@ -54,7 +58,28 @@ def simulate(n_cards=200, days=150, seed=7, start="2026-08-01", games=("one_piec
         reprintable = 0 if rarity == "Reserved" or gkey == "sports" else 1
         print_run = int(rng.choice([10, 25, 50, 99, 199, 499])) if gkey == "sports" and rng.random() < 0.4 else None
         rookie = int(gkey == "sports" and rng.random() < 0.3)
-        fair0 = float(np.clip(rng.lognormal(2.8, 0.9), 2, 800))
+        set_code = f"{G['set']}{rng.integers(1, 14):02d}"
+        name, ptype, packs, in_print, sealed_fair = f"Card {c:04d}", "single", None, None, None
+        if is_sealed:                                   # a pack or box of a set that already has singles
+            mine = sorted(k for k in set_singles if k[0] == gkey and len(set_singles[k]) >= 2)
+            if not mine:
+                continue
+            skey = mine[((c - n_cards) // len(games)) % len(mine)]
+            set_code = skey[1]
+            if skey not in set_rates:
+                set_rates[skey] = rng.uniform(0.01, 0.08, len(set_singles[skey]))
+                contents += [(set_code, G["label"], scid, round(float(r_), 4)) for r_, (scid, _) in zip(set_rates[skey], set_singles[skey])]
+            ev = float(sum(r_ * f_ for r_, (_, f_) in zip(set_rates[skey], set_singles[skey])))
+            ptype = "pack" if rng.random() < 0.3 else "box"
+            packs = 1 if ptype == "pack" else int(rng.choice([12, 24, 36]))
+            in_print = int(rng.random() < 0.5)
+            sealed_fair = max(2.0, packs * ev * (rng.uniform(0.75, 1.15) if in_print else rng.uniform(1.2, 2.5)))
+            cid = f"{G['prefix']}-{'PACK' if ptype == 'pack' else 'BOX'}{c - n_cards:03d}"
+            name = f"{set_code} Booster Pack" if ptype == "pack" else f"{set_code} Booster Box {packs}ct"
+            rarity, variant, subject, print_run, rookie, reprintable = "Sealed", "Sealed", "", None, 0, 1
+        fair0 = sealed_fair if is_sealed else float(np.clip(rng.lognormal(2.8, 0.9), 2, 800))
+        if not is_sealed:
+            set_singles.setdefault((gkey, set_code), []).append((cid, fair0))
         fair = fair0 * np.exp(np.cumsum(rng.normal(0, 0.004, days)))
         L0 = int(np.clip(rng.lognormal(3.0, 0.9), 4, 150))
         if print_run:
@@ -64,10 +89,10 @@ def simulate(n_cards=200, days=150, seed=7, start="2026-08-01", games=("one_piec
         w /= w.sum()
         v0 = float(np.clip(L0 * rng.uniform(0.03, 0.12), 0.15, 12))
         spread = rng.uniform(0.08, 0.3)
-        play0 = rng.uniform(0.02, 0.3) if rng.random() < G["play_p"] else 0.0
+        play0 = rng.uniform(0.02, 0.3) if rng.random() < G["play_p"] and not is_sealed else 0.0
         m0 = float(np.clip(v0 * rng.uniform(0.5, 3), 0.2, 30))
-        cards.append((cid, f"Card {c:04d}", G["label"], f"{G['set']}{rng.integers(1, 14):02d}", rarity,
-                      subject, variant, reprintable, print_run, rookie))
+        cards.append((cid, name, G["label"], set_code, rarity, subject, variant, reprintable, print_run, rookie,
+                      ptype, packs, in_print))
 
         mult = np.ones(days); real = np.ones(days); depth = np.ones(days); volm = np.ones(days)
         ment = np.ones(days); ratio = np.full(days, 0.75); play = np.full(days, play0); tone = np.full(days, 0.1)
@@ -176,7 +201,8 @@ def simulate(n_cards=200, days=150, seed=7, start="2026-08-01", games=("one_piec
                 for sname, k in zip(SRC, split):
                     if k:
                         src_rows.append((cid, dates[i], sname, int(k), max(1, int(round(k * authors[i] / mentions[i]))), round(float(tn[i]), 3)))
-            pop_rows.append((cid, dates[i], int(pop[i])))
+            if not is_sealed:                       # sealed product isn't graded
+                pop_rows.append((cid, dates[i], int(pop[i])))
             play_rows.append((cid, dates[i], round(float(pl[i]), 4)))
 
     def cat(chunks, cols):
@@ -184,7 +210,8 @@ def simulate(n_cards=200, days=150, seed=7, start="2026-08-01", games=("one_piec
 
     return {
         "cards": pd.DataFrame(cards, columns=["card_id", "name", "game", "set_code", "rarity", "subject", "variant",
-                                               "reprintable", "print_run", "rookie"]),
+                                               "reprintable", "print_run", "rookie", "product_type", "packs", "in_print"]),
+        "set_contents": pd.DataFrame(contents, columns=["set_code", "game", "card_id", "pull_rate"]),
         "listings": cat(Lc, ["card_id", "date", "venue", "seller_id", "price", "qty", "seller_age_days"]),
         "sales": cat(Sc, ["card_id", "date", "venue", "price", "qty", "buyer_id", "status", "seller_id"]),
         "buylist": pd.DataFrame(buylist, columns=["card_id", "date", "price"]),

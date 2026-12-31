@@ -87,7 +87,7 @@ def build_callouts(scores, spikes, alerts, cards, min_price=None, max_price=None
         if runup is not None and runup >= 0.25:
             weak = []
             ds = m.get("deck_share")
-            if ds is not None and ds < 0.01:
+            if ds is not None and ds < 0.01 and m.get("product_type", "single") == "single":
                 weak.append((0.20, f"no {prof['play_noun']} behind it"))
             b2p = m.get("buylist_to_price")
             if b2p is not None and b2p * clean / shown < 0.45:
@@ -102,6 +102,10 @@ def build_callouts(scores, spikes, alerts, cards, min_price=None, max_price=None
                 spec.append((0.25, f"displayed price is up {runup:.0%} in 30 days"))
                 spec += weak
                 clears.append(f"stronger {prof['play_noun']}, a rising store buylist, or broader buying")
+        prem = m.get("sealed_premium")
+        if prem is not None and prem >= 1.0 and (m.get("sealed_premium_change_30d") or 0) >= 0.15:
+            spec.append((0.40, f"sealed at {prem + 1:.1f}x what its contents average opened, and that gap grew {m['sealed_premium_change_30d'] * 100:.0f} points in 30 days"))
+            clears.append("the singles inside rising to justify the sealed price")
         thin = []
         if r.cost_to_move is not None and r.cost_to_move == r.cost_to_move and r.cost_to_move < max(250, 5 * shown):
             thin.append((0.40, f"${r.cost_to_move:,.0f} buys all {r.copies_to_move} copies within 50% of the lowest ask"))
@@ -119,7 +123,7 @@ def build_callouts(scores, spikes, alerts, cards, min_price=None, max_price=None
         out.append({
             "card_id": r.card_id, "name": names.at[r.card_id, "name"] if r.card_id in names.index else r.card_id,
             "set_code": names.at[r.card_id, "set_code"] if r.card_id in names.index and "set_code" in names.columns else None,
-            "game": prof["label"], "game_key": gk,
+            "game": prof["label"], "game_key": gk, "product_type": m.get("product_type", "single"),
             "subject": (names.at[r.card_id, "subject"] or None) if r.card_id in names.index else None,
             "variant": (names.at[r.card_id, "variant"] or None) if r.card_id in names.index else None,
             "kind": kind, "severity": round(sev, 2), "grade": r.grade, "overall": r.overall,
@@ -152,7 +156,7 @@ def render_markdown(callouts, scorecard=None, top=15, min_price=None, max_price=
         for c in part:
             price = (f"displayed ${c['displayed_price']:,.2f}, clean ${c['clean_price']:,.2f}"
                      if c["displayed_price"] >= 1.05 * c["clean_price"] else f"${c['clean_price']:,.2f}")
-            tag = " · ".join(x for x in (c["game"], c["set_code"], c.get("variant")) if x)
+            tag = " · ".join(x for x in (c["game"], c["set_code"], c.get("variant") if c.get("product_type", "single") == "single" else c["product_type"]) if x)
             lines.append(f"**{c['name']}** ({tag}) · {price} · grade {c['grade']}")
             lines += [f"- {e}" for e in c["evidence"]]
             if c["would_clear_it"]:

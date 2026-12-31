@@ -1,11 +1,13 @@
 """Read-only JSON API over the computed tables. This is what a UI talks to.
 
+  GET /                                the web app (cardwatch/web/index.html)
   GET /health
   GET /games                           the games in the data, with card counts and each game's profile
   GET /filters?game=                   values available for the set, rarity, subject and variant filters
 
 Card filters accepted by /cards, /screen, /callouts and /rankings (all optional):
   game=one_piece|magic|pokemon|sports   set_code=   rarity=   subject=   variant=   rookie=true   serial=true
+  product_type=single|pack|box|case|sealed   (sealed = anything that is not a single)
 
   GET /cards?q=&sort=overall&order=desc&limit=50&offset=0
   GET /cards/{card_id}                 score, sub-scores, components, flags, spikes
@@ -37,8 +39,10 @@ Collections (the id returned by POST is the only key to a collection; treat it l
   DELETE /portfolios/{id}
 """
 import json
+from pathlib import Path
 import pandas as pd
 from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 from . import store
 from .callouts import build_callouts
@@ -74,11 +78,11 @@ def _signal_rows(df):
     return out
 
 
-SIG = ("SELECT g.*, c.name, c.game, c.game_key, c.set_code, c.subject, c.variant, s.grade, s.clean_price, s.verdict "
+SIG = ("SELECT g.*, c.name, c.game, c.game_key, c.set_code, c.subject, c.variant, c.product_type, s.grade, s.clean_price, s.verdict "
        "FROM signals g JOIN cards c USING (card_id) JOIN scores s USING (card_id) WHERE 1=1")
 
 
-def _card_where(game="", set_code="", rarity="", subject="", variant="", rookie=False, serial=False):
+def _card_where(game="", set_code="", rarity="", subject="", variant="", rookie=False, serial=False, product_type=""):
     """SQL conditions and parameters for the shared card filters. Columns come from the cards table."""
     sql, params = [], []
     if game:
@@ -86,6 +90,11 @@ def _card_where(game="", set_code="", rarity="", subject="", variant="", rookie=
     for col, val in (("set_code", set_code), ("rarity", rarity), ("subject", subject), ("variant", variant)):
         if val:
             sql.append(f"c.{col} = ? COLLATE NOCASE"); params.append(val)
+    if product_type:
+        if product_type == "sealed":
+            sql.append("c.product_type != 'single'")
+        else:
+            sql.append("c.product_type = ?"); params.append(product_type.lower())
     if rookie:
         sql.append("c.rookie = 1")
     if serial:
@@ -96,12 +105,20 @@ def _card_where(game="", set_code="", rarity="", subject="", variant="", rookie=
 JOIN = "SELECT * FROM scores s JOIN cards c USING (card_id) WHERE 1=1"
 
 
+WEB = Path(__file__).parent / "web"
+
+
 def create_app(db_path):
     app = FastAPI(title="cardwatch", version="0.1.0")
     app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["GET", "POST", "PUT", "DELETE"], allow_headers=["*"])
 
     def con():
         return store.connect(db_path)
+
+    @app.get("/", include_in_schema=False)
+    def ui():
+        """The web app. It reads the JSON endpoints below."""
+        return FileResponse(WEB / "index.html", headers={"Cache-Control": "no-cache"})
 
     @app.get("/health")
     def health():
@@ -126,7 +143,7 @@ def create_app(db_path):
         c = con()
         try:
             out = {col: [r[0] for r in c.execute(f"SELECT DISTINCT {col} FROM cards c WHERE {col} != ''{where} ORDER BY 1", params)]
-                   for col in ("set_code", "rarity", "subject", "variant")}
+                   for col in ("set_code", "rarity", "subject", "variant", "product_type")}
         finally:
             c.close()
         return out
@@ -135,11 +152,11 @@ def create_app(db_path):
     def cards(q: str = "", sort: str = "overall", order: str = "desc",
               limit: int = Query(50, ge=1, le=500), offset: int = Query(0, ge=0),
               game: str = "", set_code: str = "", rarity: str = "", subject: str = "", variant: str = "",
-              rookie: bool = False, serial: bool = False):
+              rookie: bool = False, serial: bool = False, product_type: str = ""):
         if sort not in SORTABLE:
             raise HTTPException(400, f"sort must be one of {sorted(SORTABLE)}")
         direction = "ASC" if order.lower() == "asc" else "DESC"
-        where, params = _card_where(game, set_code, rarity, subject, variant, rookie, serial)
+        where, params = _card_where(game, set_code, rarity, subject, variant, rookie, serial, product_type)
         c = con()
         try:
             df = store.query(c, f"{JOIN} AND (c.name LIKE ? OR c.card_id LIKE ? OR c.subject LIKE ?){where} "
@@ -205,11 +222,11 @@ def create_app(db_path):
                max_event_risk: float = 1, max_days_to_sell: float = 1e12, min_cost_to_move: float = 0,
                rising_chatter: bool = False, no_manufactured_spikes: bool = False, max_print_run: float = 0,
                game: str = "", set_code: str = "", rarity: str = "", subject: str = "", variant: str = "",
-               rookie: bool = False, serial: bool = False,
+               rookie: bool = False, serial: bool = False, product_type: str = "",
                sort: str = "overall", limit: int = Query(50, ge=1, le=500)):
         if sort not in SORTABLE:
             raise HTTPException(400, f"sort must be one of {sorted(SORTABLE)}")
-        where, params = _card_where(game, set_code, rarity, subject, variant, rookie, serial)
+        where, params = _card_where(game, set_code, rarity, subject, variant, rookie, serial, product_type)
         c = con()
         try:
             df = store.query(c, f"{JOIN} AND overall >= ? AND clean_price BETWEEN ? AND ? AND event_risk <= ? "
@@ -265,8 +282,8 @@ def create_app(db_path):
 
     @app.get("/pump")
     def pump(game: str = "", label: str = "", min_score: float = 35, set_code: str = "", subject: str = "",
-             variant: str = "", limit: int = Query(50, ge=1, le=500)):
-        where, params = _card_where(game, set_code, "", subject, variant)
+             variant: str = "", product_type: str = "", limit: int = Query(50, ge=1, le=500)):
+        where, params = _card_where(game, set_code, "", subject, variant, product_type=product_type)
         c = con()
         try:
             df = store.query(c, f"{SIG} AND g.pump_score >= ? AND (? = '' OR g.pump_label = ?){where} "
@@ -276,8 +293,8 @@ def create_app(db_path):
         return _signal_rows(df)
 
     @app.get("/positions")
-    def positions(game: str = "", set_code: str = "", subject: str = "", variant: str = ""):
-        where, params = _card_where(game, set_code, "", subject, variant)
+    def positions(game: str = "", set_code: str = "", subject: str = "", variant: str = "", product_type: str = ""):
+        where, params = _card_where(game, set_code, "", subject, variant, product_type=product_type)
         c = con()
         try:
             df = store.query(c, f"{SIG} AND g.would_buy = 1{where} ORDER BY g.n_setups DESC, g.quality DESC", params)
@@ -363,8 +380,9 @@ def create_app(db_path):
 
     @app.get("/rankings/easiest-to-move")
     def easiest(limit: int = Query(25, ge=1, le=200), min_price: float = 5.0, game: str = "", set_code: str = "",
-                rarity: str = "", subject: str = "", variant: str = "", rookie: bool = False, serial: bool = False):
-        where, params = _card_where(game, set_code, rarity, subject, variant, rookie, serial)
+                rarity: str = "", subject: str = "", variant: str = "", rookie: bool = False, serial: bool = False,
+                product_type: str = ""):
+        where, params = _card_where(game, set_code, rarity, subject, variant, rookie, serial, product_type)
         c = con()
         try:
             df = store.query(c, f"{JOIN} AND clean_price >= ?{where} ORDER BY cost_to_move ASC LIMIT ?", (min_price, *params, limit))

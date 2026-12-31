@@ -106,7 +106,7 @@ def grade_portfolio(matched, scores, cards, unmatched=()):
         return {"holdings": [], "unmatched": list(unmatched), "note": "no holdings matched our catalogue"}
     cards = normalize_cards(cards)
     d = matched.merge(scores, on="card_id", how="left").merge(
-        cards[["card_id", "name", "set_code", "game_key", "subject", "variant"]], on="card_id", how="left")
+        cards[["card_id", "name", "set_code", "game_key", "subject", "variant", "product_type"]], on="card_id", how="left")
     d["game"] = d["game_key"].map(lambda k: PROFILES.get(k, PROFILES["default"])["label"])
     d["metrics"] = d["metrics"].map(lambda s: json.loads(s) if isinstance(s, str) else {})
     d["case"] = d["case"].map(lambda s: json.loads(s) if isinstance(s, str) else {"for": [], "against": []})
@@ -183,7 +183,8 @@ def grade_portfolio(matched, scores, cards, unmatched=()):
     for r in d.sort_values("value", ascending=False).itertuples():
         holdings.append({
             "card_id": r.card_id, "name": r.name, "game": r.game, "set_code": r.set_code,
-            "subject": r.subject or None, "variant": r.variant or None, "qty": float(r.qty),
+            "subject": r.subject or None, "variant": r.variant or None, "product_type": r.product_type,
+            "rip_value_each": r.metrics.get("rip_value"), "qty": float(r.qty),
             "condition_note": r.condition or None,
             "clean_price": r.clean_price, "value": round(r.value, 2), "weight": round(r.weight, 4),
             "cost": None if r.cost_total != r.cost_total else round(r.cost_total, 2),
@@ -209,6 +210,7 @@ def grade_portfolio(matched, scores, cards, unmatched=()):
         "by_grade": {g: round(float(v), 3) for g, v in d.groupby("grade")["weight"].sum().sort_index().items()},
         "by_set": {str(k): round(float(v), 3) for k, v in by_set.items()},
         "by_game": {str(k): round(float(v), 3) for k, v in by_game.items()},
+        "by_product_type": {str(k): round(float(v), 3) for k, v in d.groupby("product_type")["weight"].sum().sort_values(ascending=False).items()},
         "by_subject": {f"{who}": round(float(v), 3) for (_, who), v in subj.head(10).items()},
         "strengths": strengths, "risks": risks,
         "biggest_drags": [{"card_id": r.card_id, "name": r.name, "weight": round(r.weight, 3), "grade": r.grade,

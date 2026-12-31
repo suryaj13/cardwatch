@@ -77,6 +77,31 @@ def daily_sales(marked):
     return out.merge(nb, on=KEY, how="left").fillna({"n_buyers": 0})
 
 
+def add_rip_value(d, cards, contents):
+    """rip_value: what a sealed product's contents are worth on average if opened that day.
+    = packs inside x sum over the set's singles of (expected copies per pack x that single's clean price)."""
+    d = d.copy()
+    d["rip_value"] = np.nan
+    if cards is None or contents is None or not len(contents):
+        return d
+    from .score import normalize_cards
+    c = normalize_cards(cards)
+    sealed = c[(c["product_type"] != "single") & c["packs"].notna()]
+    if sealed.empty:
+        return d
+    member = contents.merge(c[["card_id", "game_key"]], on="card_id")
+    member["set_key"] = member["game_key"] + ":" + member["set_code"].astype(str)
+    px = d[["card_id", "date", "clean_price"]].merge(member[["card_id", "set_key", "pull_rate"]], on="card_id")
+    px["ev"] = px["clean_price"] * px["pull_rate"]
+    ev = px.groupby(["set_key", "date"])["ev"].sum(min_count=1).rename("ev_per_pack").reset_index()
+    s = sealed.assign(set_key=sealed["game_key"] + ":" + sealed["set_code"])[["card_id", "set_key", "packs"]]
+    rv = s.merge(ev, on="set_key")
+    rv["rv"] = rv["packs"] * rv["ev_per_pack"]
+    d = d.merge(rv[["card_id", "date", "rv"]], on=KEY, how="left")
+    d["rip_value"] = d["rv"]
+    return d.drop(columns="rv")
+
+
 def build_daily(tables, prices, marked, dpos):
     """One row per card per day with every signal the scorer and spike detector use."""
     d = prices.merge(daily_book(tables.get("listings"), dpos), on=KEY, how="left")
@@ -103,6 +128,7 @@ def build_daily(tables, prices, marked, dpos):
         if col not in d.columns:
             d[col] = np.nan
         d[col] = pd.to_numeric(d[col], errors="coerce")
+    d = add_rip_value(d, tables.get("cards"), tables.get("set_contents"))
     d = d.sort_values(KEY).reset_index(drop=True)
     g = d.groupby("card_id", sort=False)
     d["added_listings"] = (d["n_listings"] - g["n_listings"].shift(1) + d["settled_qty"]).clip(lower=0).fillna(0)
