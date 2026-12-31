@@ -155,7 +155,7 @@ const pct = (v, d = 0, sign = false) => { if (!has(v)) return "–"; const t = (
 const n0 = v => !has(v) ? "–" : Math.round(v).toLocaleString("en-US");
 const words = k => String(k).replace(/_/g, " ");
 const SUBS = [["hard_to_move", "Hard to move"], ["demand_is_real", "Real demand"], ["easy_to_sell", "Easy to sell"], ["price_is_steady", "Steady price"]];
-const VIEWS = [["screen", "Screener"], ["pushed", "Pushed prices"], ["buys", "Would buy"], ["callouts", "Callouts"], ["collection", "My collection"], ["record", "Track record"], ["method", "How it scores"]];
+const VIEWS = [["screen", "Screener"], ["movers", "Movers"], ["pushed", "Pushed prices"], ["buys", "Would buy"], ["callouts", "Callouts"], ["collection", "My collection"], ["record", "Track record"], ["method", "How it scores"]];
 const TYPE = {single: "Single", pack: "Pack", box: "Box", case: "Case", sealed: "Sealed"};
 
 const S = {snap: null, cards: [], byId: {}, sig: {}, games: [], health: {}, scorecard: null, method: null, simulated: false,
@@ -209,7 +209,19 @@ async function boot() {
 }
 
 function route() {
-  const v = VIEWS.some(x => x[0] === location.hash.slice(1)) ? location.hash.slice(1) : "screen";
+  const h = location.hash.slice(1);
+  if (h.startsWith("asset-")) {                 // a link straight to one asset: show it over the last view
+    const id = Object.keys(S.byId).find(k => linkId(k) === h.slice(6));
+    if (!$("#view")) { S.back = "screen"; draw("screen"); }
+    if (id && S.openId !== id) openAsset(id);
+    return;
+  }
+  if (sheet.open) { S.openId = null; sheet.close(); }
+  draw(VIEWS.some(x => x[0] === h) ? h : "screen");
+}
+const linkId = id => String(id).replace(/[^A-Za-z0-9-]/g, "-");
+function draw(v) {
+  S.back = v;
   const pushed = Object.values(S.sig).filter(g => g.pump_score >= 35).length, buys = Object.values(S.sig).filter(g => g.would_buy).length;
   const counts = {screen: S.cards.length, pushed, buys};
   $("#nav").innerHTML = VIEWS.map(([k, t]) => `<a href="#${k}" ${k === v ? 'aria-current="page"' : ""}>${t}${k in counts ? `<span class="count">${counts[k]}</span>` : ""}</a>`).join("");
@@ -217,7 +229,7 @@ function route() {
   $("#railfoot").innerHTML = `Scored ${esc(S.cards[0]?.asof || "")}${src ? `<br>Prices: <a href="${esc(src.url)}" target="_blank" rel="noopener noreferrer" style="color:inherit">${esc(src.name)}</a>, ${esc(src.updated)}` : ""}${S.snap ? "<br>Saved copy" : ""}<br>Evidence, not financial advice.`;
   const m = $("#main");
   m.innerHTML = notice() + `<div id="view"></div>`;
-  ({screen: vScreen, pushed: vPushed, buys: vBuys, callouts: vCallouts, collection: vCollection, record: vRecord, method: vMethod})[v]($("#view"))
+  ({screen: vScreen, movers: vMovers, pushed: vPushed, buys: vBuys, callouts: vCallouts, collection: vCollection, record: vRecord, method: vMethod})[v]($("#view"))
     ?.catch?.(e => $("#view").innerHTML = `<div class="empty">${esc(e.message)}</div>`);
 }
 const notice = () => S.simulated ? `<div class="notice" role="note"><strong>Simulated market.</strong> Every asset, price and result on this page comes from the built-in simulator, to show how the tool works. None of it describes a real card or box.</div>`
@@ -319,6 +331,21 @@ async function vScreen(el) {
     if (e.target.id === "showmore") { f.shown += 60; draw(); }
   };
   draw();
+}
+
+/* ---------- movers ---------- */
+async function vMovers(el) {
+  const f = S.f, floor = 5;
+  const rows = S.cards.filter(c => has(c.metrics?.return_30d) && c.clean_price >= floor && (!f.game || c.game_key === f.game))
+    .map(c => ({c, r: Math.expm1(c.metrics.return_30d)}));
+  const table = (list, title, note) => `<div><h2>${title}</h2><p class="muted" style="margin:-4px 0 10px">${note}</p><div class="tablewrap"><table><thead><tr><th>Asset</th><th>Grade</th><th class="num">30 days</th><th class="num">Fair price</th><th>Pushed?</th></tr></thead><tbody>
+    ${list.map(({c, r}) => `<tr class="row" data-id="${esc(c.card_id)}"><td>${assetBtn(c.card_id, c.name, tagline(c))}</td><td>${slab(c.grade)}</td><td class="num ${r >= 0 ? "good" : "bad"}">${pct(r, 0, true)}</td><td class="num">${usd(c.clean_price)}</td><td>${pump(S.sig[c.card_id])}</td></tr>`).join("") || `<tr><td colspan="5" class="muted">Nothing here.</td></tr>`}</tbody></table></div></div>`;
+  const up = [...rows].sort((a, b) => b.r - a.r).slice(0, 25), down = [...rows].sort((a, b) => a.r - b.r).slice(0, 25);
+  const games = (S.games || []).filter(g => g.cards);
+  el.innerHTML = `<h1>Movers</h1><p class="lede">The biggest 30-day moves in the fair price, for assets at ${usd(floor, 0)} and up. A rise next to a frothy or pumped label deserves a second look before a clean one does.</p>
+    <div class="filters"><div class="field wide">Game<div class="seg" id="m-game">${[{key: "", label: "All games"}, ...games].map(g => `<button type="button" data-v="${esc(g.key)}" aria-pressed="${f.game === g.key}">${esc(g.label)}</button>`).join("")}</div></div></div>
+    <div class="cols">${table(up, "Rising", "Largest gains first")}${table(down, "Falling", "Largest drops first")}</div>`;
+  $("#m-game").onclick = e => { const b = e.target.closest("button"); if (b) { f.game = b.dataset.v; vMovers(el); } };
 }
 
 /* ---------- pushed prices ---------- */
@@ -678,12 +705,20 @@ async function vMethod(el) {
 /* ---------- asset sheet ---------- */
 const sheet = $("#sheet");
 sheet.addEventListener("click", e => { if (e.target === sheet || e.target.closest("[data-close]")) sheet.close(); });
+sheet.addEventListener("close", () => { S.openId = null; if (location.hash.startsWith("#asset-")) history.replaceState(null, "", "#" + (S.back || "screen")); });
+sheet.addEventListener("click", async e => {
+  const b = e.target.closest("[data-link]"); if (!b) return;
+  try { await navigator.clipboard.writeText(location.href); b.textContent = "Link copied"; } catch (err) { b.textContent = "Copy the address bar"; }
+  setTimeout(() => b.textContent = "Copy link", 1800);
+});
 
 async function openAsset(id) {
   const c = S.byId[id]; if (!c) return;
   const box = $("#sheet-in");
   box.innerHTML = `<div class="sheet-top"><div class="id">${slab(c.grade, true)}<div><h2 id="sheet-title">${esc(c.name)}</h2><div class="muted">${tagline(c)}${c.subject ? " / " + esc(c.subject) : ""}</div>
-    <div class="muted">Score ${c.overall.toFixed(0)}, ${c.percentile >= 99 ? "the top of its market" : `higher than ${c.percentile}% of its market`}</div></div></div><span>${star(id)} <button class="btn quiet" data-close>Close</button></span></div><p class="muted">Loading…</p>`;
+    <div class="muted">Score ${c.overall.toFixed(0)}, ${c.percentile >= 99 ? "the top of its market" : `higher than ${c.percentile}% of its market`}</div></div></div><span style="white-space:nowrap">${star(id)} <button class="btn quiet" data-link>Copy link</button> <button class="btn quiet" data-close>Close</button></span></div><p class="muted">Loading…</p>`;
+  S.openId = id;
+  if (location.hash !== "#asset-" + linkId(id)) history.replaceState(null, "", "#asset-" + linkId(id));
   if (!sheet.open) sheet.showModal();
   sheet.scrollTop = 0;
   const [d, hist, held] = await Promise.all([once("d" + id, () => soft(`/cards/${id}`)), once("h" + id, () => soft(`/cards/${id}/history`)), once("o" + id, () => soft(`/cards/${id}/holdouts`))]);
