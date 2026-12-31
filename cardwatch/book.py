@@ -128,6 +128,16 @@ def build_daily(tables, prices, marked, dpos):
         if col not in d.columns:
             d[col] = np.nan
         d[col] = pd.to_numeric(d[col], errors="coerce")
+    q = tables.get("quotes")
+    for col in ("market", "mid_ask"):
+        d[col] = np.nan
+    if q is not None and len(q):                      # price-only sources: the day's quote stands in for the order book
+        q = q.groupby(KEY)[["market", "low_ask", "mid_ask"]].last().reset_index().rename(columns={"low_ask": "q_low"})
+        d = d.drop(columns=["market", "mid_ask"]).merge(q, on=KEY, how="left")
+        for col in ("market", "mid_ask", "q_low"):
+            d[col] = pd.to_numeric(d[col], errors="coerce")
+        d["low_ask"] = d["low_ask"].fillna(d["q_low"])
+        d = d.drop(columns="q_low")
     d = add_rip_value(d, tables.get("cards"), tables.get("set_contents"))
     d = d.sort_values(KEY).reset_index(drop=True)
     g = d.groupby("card_id", sort=False)

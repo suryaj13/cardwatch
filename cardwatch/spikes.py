@@ -28,6 +28,18 @@ def _evidence(i, d, s, cal_days, base, prof):
     lo = max(0, i - EVID_DAYS + 1)
     pre = slice(max(0, i - 21), max(1, lo))
     ev = []
+    if d.get("price_only"):
+        # No individual sales here, so the only question the data can answer is whether the quoted market
+        # price (which follows sales) moved, or only the cheapest listing did.
+        s = s.iloc[:0]
+        mk = d["market"]
+        if mk[i] == mk[i] and mk[i] >= 1.3 * base:
+            ev.append(("organic", 0.30, "the market price, which follows sales, moved with it"))
+            held = int(np.nansum(mk[lo:i + 1] >= 1.3 * base))
+            if held >= 5:
+                ev.append(("organic", 0.20, f"the higher price has held for {held} days"))
+        else:
+            ev.append(("manufactured", 0.40, "the cheapest listing jumped but the market price, which follows sales, has not moved"))
     w = s[(s["day"] >= lo) & (s["day"] <= i)]
     st = w[w["status"] == "settled"]
     if len(w):
@@ -97,6 +109,8 @@ def find_spikes(daily, sales, calendar, dates, game_of=None):
     out = []
     for cid, g in daily.groupby("card_id", sort=False):
         d = {c: g[c].to_numpy(float) for c in cols}
+        if "price_only" in g.columns and g["price_only"].iloc[0]:
+            d["price_only"], d["market"] = True, g["market"].to_numpy(float)
         base = g["clean_price"].shift(1).rolling(LOOKBACK, min_periods=14).median().to_numpy()
         shown = np.fmax(d["naive_price"], d["low_ask"])
         d["trigger"] = np.where(np.nan_to_num(d["naive_price"]) >= np.nan_to_num(d["low_ask"]), "sales", "asks")

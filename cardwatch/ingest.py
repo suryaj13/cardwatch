@@ -26,6 +26,7 @@ Optional files (the matching score parts are skipped when absent):
   calendar.csv   card_id, date, kind, probability, note   (kind = reprint|ban|rotation|catalyst)
 """
 import os
+import numpy as np
 import pandas as pd
 
 REQUIRED = {"cards": ["card_id", "name"],
@@ -38,7 +39,8 @@ OPTIONAL = {"buylist": ["card_id", "date", "price"],
             "population": ["card_id", "date", "graded_total"],
             "sentiment_sources": ["card_id", "date", "source", "mentions", "unique_authors", "tone"],
             "search_interest": ["card_id", "date", "search_interest"],
-            "set_contents": ["set_code", "game", "card_id", "pull_rate"]}
+            "set_contents": ["set_code", "game", "card_id", "pull_rate"],
+            "quotes": ["card_id", "date", "market", "low_ask", "mid_ask"]}
 DEFAULTS = {"cards": {"game": "", "set_code": "", "rarity": "", "subject": "", "variant": "", "reprintable": 1,
                       "print_run": None, "rookie": 0, "product_type": "single", "packs": None, "in_print": None},
             "listings": {"venue": "unknown", "qty": 1, "seller_age_days": 9999},
@@ -86,16 +88,23 @@ def from_price_history(prices):
     p["date"] = pd.to_datetime(p["date"]).dt.strftime("%Y-%m-%d")
     p["price"] = pd.to_numeric(p["price"], errors="coerce")
     p = p[p["price"] > 0]
-    meta = [c for c in ("name", "game", "set_code", "rarity", "subject", "variant", "reprintable", "print_run", "rookie") if c in p.columns]
+    meta = [c for c in ("name", "game", "set_code", "rarity", "subject", "variant", "reprintable", "print_run", "rookie",
+                        "product_type", "packs", "in_print", "official_url", "listing_url", "image_url", "tcgplayer_id",
+                        "scryfall_id") if c in p.columns]
     cards = p.groupby("card_id")[meta].first().reset_index() if meta else p[["card_id"]].drop_duplicates()
     if "name" not in cards.columns:
         cards["name"] = cards["card_id"]
     sales = p[["card_id", "date", "price"]].assign(venue="history", qty=1, status="settled", seller_id=None)
     sales["buyer_id"] = "day_" + sales["date"]            # one independent data point per day
     empty = lambda cols: pd.DataFrame(columns=cols)
+    # The raw quote each day: the price itself, plus the lowest and the typical listing when the source has them
+    # (optional columns low_price and mid_price).
+    quotes = p[["card_id", "date"]].assign(market=p["price"],
+                                           low_ask=pd.to_numeric(p["low_price"], errors="coerce") if "low_price" in p.columns else np.nan,
+                                           mid_ask=pd.to_numeric(p["mid_price"], errors="coerce") if "mid_price" in p.columns else np.nan)
     return {"cards": cards, "sales": sales.reset_index(drop=True),
             "listings": empty(["card_id", "date", "venue", "seller_id", "price", "qty", "seller_age_days"]),
-            **{name: empty(cols) for name, cols in OPTIONAL.items()}}
+            **{name: empty(cols) for name, cols in OPTIONAL.items()}, "quotes": quotes.reset_index(drop=True)}
 
 
 def mtgjson_to_prices(path, source="tcgplayer", finish="normal", game="Magic: The Gathering"):

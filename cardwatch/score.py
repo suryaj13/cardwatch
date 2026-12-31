@@ -204,6 +204,23 @@ def score_cards(daily_by, spikes, calendar, dates, marked, cards, asof_i=None, w
         }
         if is_sealed:
             demand["play_demand"] = None            # nobody plays a sealed box; its demand shows up in the other signals
+        po = "price_only" in g.columns and bool(x["price_only"])
+        moved30 = still = mid_gap = None
+        if po:
+            # Prices only. Nothing here knows who bought or who is selling, so those components carry no value.
+            # How often the quoted price changes stands in, roughly, for how often the card trades.
+            mk = g["market"].to_numpy(float)
+            same = ~(np.abs(np.diff(mk)) > 1e-9)
+            moved30 = int((~same[-WINDOW:]).sum()) if len(same) else 0
+            still = _longest_zero_run((~same[-60:]).astype(float)) if len(same) else 0
+            mid_gap = x["mid_ask"] / clean - 1 if clean and x["mid_ask"] == x["mid_ask"] and x["mid_ask"] > 0 else None
+            hard = {k: None for k in hard}
+            for k in ("buyer_spread", "sales_complete", "independent_buyers", "no_wash_pairs", "sales_counted", "talk_backed_by_trades"):
+                demand[k] = None
+            for k in ("time_to_sell", "sales_depth", "price_confidence", "price_agreement", "ask_near_market", "venue_spread"):
+                sell[k] = None
+            sell["sale_cadence"] = _clip(moved30 / 15)
+            sell["no_dry_spells"] = _clip(1 - still / 30)
         comps = {"hard_to_move": hard, "demand_is_real": demand, "easy_to_sell": sell, "price_is_steady": steady}
         subs = {k: _mean(v, cw_by[gk][k]) for k, v in comps.items()}
         have = {k: v for k, v in subs.items() if v is not None}
@@ -255,13 +272,18 @@ def score_cards(daily_by, spikes, calendar, dates, marked, cards, asof_i=None, w
             flags.append(f"graded copies grew {pop_growth:.0%} in 90 days")
         if np.isfinite(days_to_sell) and days_to_sell >= 60:
             flags.append(f"about {days_to_sell:.0f} days of supply at the market price")
-        if dry >= prof["dry_scale"] * 14 / 30:
+        if dry >= prof["dry_scale"] * 14 / 30 and not po:
             flags.append(f"went {dry} days without a sale in the last 60")
         if spikes_n:
             flags.append(f"{spikes_n} manufactured-looking spike(s) on record")
-        if x["n_counted"] < 3:
+        if x["n_counted"] < 3 and not po:
             flags.append(f"price rests on {int(x['n_counted'])} recent sale(s)")
-        if not has_book:
+        if po:
+            if moved30 <= 3:
+                flags.append(f"the market price moved on only {moved30} of the last 30 days: it rarely trades")
+            if mid_gap is not None and mid_gap >= 0.4:
+                flags.append(f"the typical listing asks {mid_gap:.0%} more than it has been selling for")
+        elif not has_book:
             flags.append("no listing data: supply and manipulation checks are not available for this card")
 
         prev = g.iloc[-2 * WINDOW:-WINDOW]
@@ -291,6 +313,8 @@ def score_cards(daily_by, spikes, calendar, dates, marked, cards, asof_i=None, w
 
         # The investment case: reasons a buyer could give, and the risks, each tied to a number.
         pro, con = [], list(flags)
+        if po:
+            con.append("prices only: this source has no individual sales or listings, so buyer and seller checks are not available")
         if len(rising) >= 2:
             pro.append(f"chatter is rising on {len(rising)} separate sources ({', '.join(sorted(rising))})")
         elif len(active) >= 3 and len(rising) == 1 and mention_trend is not None and mention_trend >= 0.5:
@@ -358,6 +382,8 @@ def score_cards(daily_by, spikes, calendar, dates, marked, cards, asof_i=None, w
             pro.append(f"sells quickly: about {days_to_sell:.0f} days of supply at the market price")
         if x["cost_to_move"] >= 2000:
             pro.append(f"hard to manipulate: ${x['cost_to_move']:,.0f} to push the lowest ask up 50%")
+        if po and moved30 >= 20:
+            pro.append(f"trades often: the market price moved on {moved30} of the last 30 days")
         if vol is not None and drawdown is not None and vol <= 0.012 and drawdown <= 0.1:
             pro.append(f"calm price: worst dip from its 90-day high was {drawdown:.0%}")
         if r30 == r30 and idio is not None and idio >= 0.1 and (get("repeat_buyer_share") or 0) < 0.3:
@@ -384,7 +410,10 @@ def score_cards(daily_by, spikes, calendar, dates, marked, cards, asof_i=None, w
             "sources_active": active, "sources_rising": rising, "search_trend": _num(search_trend),
             "product_type": ptype, "rip_value": _num(rip, 2), "sealed_premium": _num(premium),
             "sealed_premium_change_30d": _num(premium_change), "in_print": None if in_print is None else bool(in_print),
-            "manipulation_talk_30d": manip_talk,
+            "manipulation_talk_30d": manip_talk, "price_only": po, "price_moved_days_30d": moved30,
+            "longest_unchanged_days": still, "typical_listing_vs_fair": _num(mid_gap),
+            "market_today": _num(x["market"], 2) if po and x["market"] == x["market"] else None,
+            "lowest_listing": _num(x["low_ask"], 2) if x["low_ask"] == x["low_ask"] else None,
         }
         rows.append({
             "card_id": cid, "asof": asof, "overall": round(100 * base * (1 - risk), 1),

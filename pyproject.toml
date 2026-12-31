@@ -13,6 +13,7 @@ dependencies = ["numpy", "pandas", "fastapi", "uvicorn"]
 dev = ["pytest", "httpx"]
 sentiment = ["requests", "feedparser", "praw", "pytrends"]
 sentiment-ml = ["transformers", "torch"]
+data = ["requests", "py7zr"]
 
 [project.scripts]
 cardwatch = "cardwatch.cli:main"

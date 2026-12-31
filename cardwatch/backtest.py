@@ -193,6 +193,11 @@ def run_full(daily, spikes, calendar, marked, cards, alerts=None, step=7, horizo
     """
     from .signals import evaluate
     from .trades import simulate, summarize as trade_summary
+    # A column that is empty for every row (no listings, say) comes back from the database as None, not NaN.
+    daily = daily.copy()
+    for col in daily.columns:
+        if daily[col].dtype == object and col not in ("card_id", "date"):
+            daily[col] = pd.to_numeric(daily[col], errors="coerce")
     dates = np.array(sorted(daily["date"].unique()), dtype=object)
     daily_by = {cid: g.reset_index(drop=True) for cid, g in daily.groupby("card_id", sort=False)}
     if "day" not in marked.columns:

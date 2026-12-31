@@ -15,6 +15,23 @@ what the model would buy, callouts, collection grading and the track record, wit
     cardwatch backtest --db market.db            # backtest again on the tuned scores
     cardwatch export-ui docs --db market.db      # rewrite docs/index.html and docs/snapshot.json
 
+**Real cards.** This pulls real Magic, Pokémon and One Piece singles and sealed product from
+[TCGCSV](https://tcgcsv.com), a free daily mirror of TCGplayer, then scores them and opens the app:
+
+    pip install -e ".[data]"
+    cardwatch tcgcsv --data data/tcgcsv --db market.db     # names, sets, pictures, product pages, daily prices
+    cardwatch run --db market.db
+    cardwatch backtest --db market.db
+    cardwatch serve --db market.db
+
+Each asset comes with its real name, set, rarity, TCGplayer product page and picture, and a market, lowest and
+typical listing price per day (history from TCGCSV's price archive, which starts 2024-02-08). The first run
+downloads about 120 past days once; later runs add one day.
+That source has prices only. It publishes no individual sales, listings, buyers or sellers, so on real data the
+hard-to-move sub-score and the buyer checks are left empty, and grades rest on how steady the price is and how
+often it moves. The importer follows TCGCSV's usage guidelines: one sync a day, a named User-Agent, a pause
+between requests, and each day's archive downloaded once and never again. Sports cards are not on TCGplayer.
+
 **Singles and sealed product.** Packs, boxes and cases are scored as assets next to singles (`product_type` in
 `cards.csv`). With a `set_contents.csv` of pull rates, each sealed product also gets a rip value (what its
 contents average when opened), a sealed premium, and a `below_rip_value` setup.
@@ -287,4 +304,4 @@ looked like for each score band. A useful score shows smaller swings and fewer s
     cardwatch/pipeline.py   runs all of the above
     cardwatch/api.py        FastAPI read API
     cardwatch/cli.py        command line
-    tests/                  55 tests (test_web_grade.py needs node)
+    tests/                  56 tests (test_web_grade.py needs node)

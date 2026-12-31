@@ -70,9 +70,17 @@ def pump_score(r, m, prof, spike=None, alerts=None):
     if repricing:
         pass
     elif gap >= 0.3:
-        add(25, f"displayed at ${shown:,.2f}, independent sales support ${clean:,.2f}")
+        add(25, f"quoted at ${shown:,.2f}, but its typical price over two weeks is ${clean:,.2f}" if m.get("price_only")
+            else f"displayed at ${shown:,.2f}, independent sales support ${clean:,.2f}")
     elif gap >= 0.15:
-        add(12, f"displayed price is {gap:.0%} above what independent sales support")
+        add(12, f"quoted {gap:.0%} above its typical price over two weeks" if m.get("price_only")
+            else f"displayed price is {gap:.0%} above what independent sales support")
+    if m.get("price_only") and runup is not None and not repricing:
+        moved, mid = m.get("price_moved_days_30d"), m.get("typical_listing_vs_fair")
+        if runup >= 0.4 and moved is not None and moved <= 5:
+            add(15, f"up {runup:.0%} in 30 days while the market price moved on only {moved} days")
+        if runup >= 0.25 and mid is not None and mid >= 0.5:
+            add(12, f"after a {runup:.0%} run-up, the typical listing asks {mid:.0%} more than it has been selling for")
     if alerts:
         add(15, f"{alerts['sales']} suspicious sale(s) in two weeks, up to {alerts['times']:.1f}x the clean price")
     if (m.get("pair_repeat_share") or 0) >= 0.15:
@@ -147,7 +155,10 @@ def blockers(r, m, prof, pump):
         out.append(f"quality score {r.overall:.0f} is below {MIN_QUALITY:.0f}")
     dts, orders = r.days_to_sell, m.get("orders_30d") or 0
     need = max(3, prof["sales_depth_target"] * 0.15)
-    if orders < need:
+    if m.get("price_only"):
+        if (m.get("price_moved_days_30d") or 0) < 4:
+            out.append(f"the market price moved on only {m.get('price_moved_days_30d') or 0} of the last 30 days: too little trading to trust it")
+    elif orders < need:
         out.append(f"only {orders:.0f} sales in 30 days: too little trading to trust the price")
     elif dts is not None and dts == dts and dts > MAX_DAYS_TO_SELL:
         out.append(f"about {dts:.0f} days of unsold supply at this price")
@@ -185,6 +196,8 @@ def evaluate(scores, spikes, alerts, cards, dates, asof_i=None, setup_status=Non
         ask_gap = m.get("ask_vs_clean")
         fair = None if clean is None or clean != clean else round(float(clean), 2)
         ask = None if fair is None or ask_gap is None else round(clean * (1 + ask_gap), 2)
+        if ask is None and m.get("lowest_listing") is not None:
+            ask = m["lowest_listing"]
         rows.append({"card_id": r.card_id, "asof": r.asof, "pump_score": round(pump, 1), "pump_label": pump_label(pump),
                      "pump_reasons": json.dumps(why), "setups": json.dumps(ups), "n_setups": len(ups),
                      "blockers": json.dumps(block), "passes_filters": not block,

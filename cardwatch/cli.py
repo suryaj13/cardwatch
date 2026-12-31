@@ -14,13 +14,15 @@ cardwatch export-ui out --db market.db    save the web app with a frozen copy of
   cardwatch backtest --db market.db    walk-forward test: score vs outcomes, plus every simulated trade
   cardwatch tune --db market.db --apply    refit score weights; keeps only changes that hold on held-back dates
   cardwatch iterate --db market.db     run -> backtest -> tune -> apply -> run -> backtest, and log the change
-  cardwatch ingest-prices prices.csv --db market.db     load a plain price history (card_id,date,price,...)
+  cardwatch tcgcsv --data data/tcgcsv --db market.db    real cards, sealed product, pictures and daily prices (tcgcsv.com)
+cardwatch ingest-prices prices.csv --db market.db     load a plain price history (card_id,date,price,...)
   cardwatch ingest-prices AllPrices.json --mtgjson --db market.db
   cardwatch callouts --db market.db --min-price 20 --max-price 300 --md callouts.md
                                        scan a price band and call out fishy, speculative and thin cards
   cardwatch sample-collection out.csv --db market.db   write an example collection CSV to try it with
 """
 import argparse
+import pandas as pd
 import json
 from . import store
 from .ingest import load_dir
@@ -60,8 +62,12 @@ def _summary(res):
     print(f"{len(res['alerts'])} suspicious-sale alerts; grades: {sc.grade.value_counts().sort_index().to_dict()}")
     cols = ["card_id", "grade", "overall", "hard_to_move", "demand_is_real", "easy_to_sell", "price_is_steady", "clean_price", "cost_to_move"]
     print("\nMost stable:");  print(sc.nlargest(5, "overall")[cols].to_string(index=False))
-    print("\nCheapest to move (clean price $5+):")
-    print(sc[sc.clean_price >= 5].nsmallest(5, "cost_to_move")[cols].to_string(index=False))
+    ctm = pd.to_numeric(sc["cost_to_move"], errors="coerce")
+    if ctm.notna().any():
+        print("\nCheapest to move (clean price $5+):")
+        print(sc.assign(cost_to_move=ctm)[sc.clean_price >= 5].nsmallest(5, "cost_to_move")[cols].to_string(index=False))
+    else:
+        print("\nPrices only: no listings in this data, so cost to move is not available.")
 
 
 def _print_backtest(res):
@@ -212,6 +218,14 @@ def main(argv=None):
     p.add_argument("--top", type=int, default=15); p.add_argument("--md"); p.add_argument("--json", action="store_true")
     p = sub.add_parser("portfolio"); p.add_argument("csv"); p.add_argument("--db", default="market.db"); p.add_argument("--json", action="store_true")
     p = sub.add_parser("export-ui"); p.add_argument("out"); p.add_argument("--db", default="market.db")
+    p = sub.add_parser("tcgcsv", help="real cards, sealed product, pictures and daily prices from tcgcsv.com")
+    p.add_argument("--data", default="data/tcgcsv", help="folder that keeps the catalog and price history between runs")
+    p.add_argument("--db", default="market.db"); p.add_argument("--games", default="magic,pokemon,one_piece")
+    p.add_argument("--top", type=int, default=1000, help="singles to follow per game, most valuable first")
+    p.add_argument("--sealed-top", type=int, help="sealed products to follow per game (default: top / 4)")
+    p.add_argument("--min-price", type=float, default=5.0); p.add_argument("--days", type=int, default=120)
+    p.add_argument("--no-backfill", action="store_true", help="skip the one-time download of past days")
+    p.add_argument("--max-groups", type=int, help="only the first N sets per game, for a quick trial")
     p = sub.add_parser("sample-collection"); p.add_argument("out"); p.add_argument("--db", default="market.db")
     p.add_argument("--cards", type=int, default=25); p.add_argument("--seed", type=int, default=1)
     a = ap.parse_args(argv)
@@ -327,6 +341,13 @@ def main(argv=None):
         print("\nTop holdings:")
         for h in rep_["holdings"][:8]:
             print(f"  {h['name']:<12} x{h['qty']:<3.0f} ${h['value']:>9,.2f}  {h['weight']:>5.1%}  grade {h['grade']}  exit ~{h['exit_days']} days")
+    elif a.cmd == "tcgcsv":
+        from .tcgcsv import sync
+        tables, source = sync(a.data, tuple(a.games.split(",")), a.top, a.sealed_top, a.min_price, a.days,
+                              not a.no_backfill, a.max_groups)
+        _write(a.db, tables)
+        con = store.connect(a.db); store.save_meta(con, "data_source", source); con.close()
+        print(f"loaded {len(tables['cards'])} real assets into {a.db}. Next: cardwatch run --db {a.db}")
     elif a.cmd == "export-ui":
         from .export import export_snapshot
         r = export_snapshot(a.db, a.out)

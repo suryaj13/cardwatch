@@ -36,6 +36,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 .nav .count{font-size:.78rem;font-variant-numeric:tabular-nums;opacity:.75}
 .rail-foot{margin-top:auto;font-size:.78rem;color:var(--muted);padding:0 8px}
 .main{padding:24px 28px 64px;min-width:0}
+.notice.info{background:var(--accent-soft);border-color:var(--accent)}
 .notice{background:var(--warn-soft);border:1px solid var(--warn);border-radius:6px;padding:8px 12px;font-size:.87rem;margin-bottom:18px}
 h1{font-stretch:112%;font-weight:750;font-size:1.65rem;letter-spacing:-.02em;margin:0 0 4px}
 h2{font-stretch:108%;font-weight:700;font-size:1.08rem;margin:28px 0 10px}
@@ -91,7 +92,7 @@ tbody tr.row{cursor:pointer}tbody tr.row:hover{background:var(--paper)}
 .pill.plain{background:var(--paper);color:var(--muted)}
 .pill.not{background:var(--bad-soft);color:var(--bad)}
 .ext{color:var(--accent);text-decoration:underline;text-underline-offset:2px;white-space:nowrap;font-size:.87rem}
-.ext+.ext{margin-left:14px}.ext.stack{display:block;margin:0}.linkrow{margin-top:8px}
+.ext+.ext{margin-left:14px}.ext.stack{display:block;margin:0}.linkrow{margin-top:8px;display:flex;flex-wrap:wrap;gap:2px 14px}.linkrow .ext{margin:0;white-space:normal}
 .assetrow{display:flex;align-items:center;gap:10px}.thumb{width:34px;height:47px;flex:none;object-fit:contain;border-radius:3px;background:var(--paper)}
 .cardpic{float:right;margin:0 0 12px 18px;width:200px;max-width:42%}.cardpic img{width:100%;border-radius:8px;display:block;background:var(--surface)}.cardpic figcaption{font-size:.75rem;color:var(--muted);margin-top:4px}
 .more{display:flex;justify-content:space-between;align-items:center;margin-top:10px;font-size:.87rem;color:var(--muted)}
@@ -151,14 +152,20 @@ const n0 = v => !has(v) ? "–" : Math.round(v).toLocaleString("en-US");
 const words = k => String(k).replace(/_/g, " ");
 const SUBS = [["hard_to_move", "Hard to move"], ["demand_is_real", "Real demand"], ["easy_to_sell", "Easy to sell"], ["price_is_steady", "Steady price"]];
 const VIEWS = [["screen", "Screener"], ["pushed", "Pushed prices"], ["buys", "Would buy"], ["callouts", "Callouts"], ["collection", "My collection"], ["record", "Track record"], ["method", "How it scores"]];
-const TYPE = {single: "Single", pack: "Pack", box: "Box", case: "Case"};
+const TYPE = {single: "Single", pack: "Pack", box: "Box", case: "Case", sealed: "Sealed"};
 
 const S = {snap: null, cards: [], byId: {}, sig: {}, games: [], health: {}, scorecard: null, method: null, simulated: false,
   f: {q: "", game: "", type: "", grade: "", pump: "", min: "", max: "", score: "", sort: "overall", dir: -1, shown: 60}, cache: {}};
 
+const assetFile = {};
 async function api(path, opts) {
   if (S.snap) {
     if (path in S.snap) return S.snap[path];
+    const m = path.match(/^\/cards\/([^/?]+)(\/history|\/holdouts)?$/);
+    if (m) {                                    // saved copy: one small file per asset, fetched when it is opened
+      const one = await (assetFile[m[1]] ??= fetch(`a/${encodeURIComponent(m[1])}.json`).then(r => r.ok ? r.json() : Promise.reject(new Error("That asset is not in this saved copy."))));
+      return m[2] === "/history" ? one.history : m[2] === "/holdouts" ? one.holdouts : one;
+    }
     throw new Error("This page is a saved snapshot, so that needs the running app.");
   }
   const r = await fetch(path, opts);
@@ -176,16 +183,17 @@ async function boot() {
   try { const r = await fetch("snapshot.json"); if (r.ok) S.snap = await r.json(); } catch (e) {}
   try {
     S.health = await api("/health");
-    let rows = [], off = 0;
-    for (;;) {
+    let rows = S.snap ? await api("/cards") : [], off = 0;
+    for (; !S.snap;) {
       const page = await api(`/cards?limit=500&offset=${off}`);
       rows = rows.concat(page); off += 500;
-      if (page.length < 500 || S.snap || off >= 5000) break;
+      if (page.length < 500 || off >= 20000) break;
     }
     S.cards = rows; rows.forEach(c => S.byId[c.card_id] = c);
     [S.games, S.scorecard, S.method] = await Promise.all([soft("/games"), soft("/scorecard"), soft("/methodology")]);
-    ((await soft("/pump?min_score=0&limit=500")) || []).forEach(g => S.sig[g.card_id] = g);
+    ((await soft("/pump?min_score=0&limit=20000")) || []).forEach(g => S.sig[g.card_id] = g);
     S.simulated = !!(S.scorecard && S.scorecard.vs_ground_truth);
+    S.po = !!S.health.price_only;
   } catch (e) {
     $("#main").innerHTML = `<div class="empty"><h3>No market loaded yet</h3><p>${esc(e.message)}</p>
       <p>Load data and score it, then reload this page:</p><p><code>cardwatch simulate --db market.db</code> or <code>cardwatch ingest DIR --db market.db</code>, then <code>cardwatch run --db market.db</code></p></div>`;
@@ -201,13 +209,15 @@ function route() {
   const pushed = Object.values(S.sig).filter(g => g.pump_score >= 35).length, buys = Object.values(S.sig).filter(g => g.would_buy).length;
   const counts = {screen: S.cards.length, pushed, buys};
   $("#nav").innerHTML = VIEWS.map(([k, t]) => `<a href="#${k}" ${k === v ? 'aria-current="page"' : ""}>${t}${k in counts ? `<span class="count">${counts[k]}</span>` : ""}</a>`).join("");
-  $("#railfoot").innerHTML = `Scored ${esc(S.cards[0]?.asof || "")}${S.snap ? "<br>Saved snapshot" : ""}<br>Evidence, not financial advice.`;
+  const src = S.health.source;
+  $("#railfoot").innerHTML = `Scored ${esc(S.cards[0]?.asof || "")}${src ? `<br>Prices: <a href="${esc(src.url)}" target="_blank" rel="noopener noreferrer" style="color:inherit">${esc(src.name)}</a>, ${esc(src.updated)}` : ""}${S.snap ? "<br>Saved copy" : ""}<br>Evidence, not financial advice.`;
   const m = $("#main");
   m.innerHTML = notice() + `<div id="view"></div>`;
   ({screen: vScreen, pushed: vPushed, buys: vBuys, callouts: vCallouts, collection: vCollection, record: vRecord, method: vMethod})[v]($("#view"))
     ?.catch?.(e => $("#view").innerHTML = `<div class="empty">${esc(e.message)}</div>`);
 }
-const notice = () => S.simulated ? `<div class="notice" role="note"><strong>Simulated market.</strong> Every asset, price and result on this page comes from the built-in simulator, to show how the tool works. None of it describes a real card or box.</div>` : "";
+const notice = () => S.simulated ? `<div class="notice" role="note"><strong>Simulated market.</strong> Every asset, price and result on this page comes from the built-in simulator, to show how the tool works. None of it describes a real card or box.</div>`
+  : S.po ? `<div class="notice info" role="note"><strong>Real prices, prices only.</strong> Names, pictures and daily prices are real. This source does not publish individual sales, listings, buyers or sellers, so grades rest on how steady the price is and how often it moves, and the seller and buyer checks are off.</div>` : "";
 
 /* ---------- shared pieces ---------- */
 const slab = (g, big) => `<span class="slab g${esc(g)}${big ? " big" : ""}" title="Grade ${esc(g)}">${esc(g)}</span>`;
@@ -215,8 +225,8 @@ const pump = g => g ? `<span class="pill ${esc(g.pump_label)}">${esc(g.pump_labe
 const tagline = c => [c.game, c.set_code, c.product_type && c.product_type !== "single" ? TYPE[c.product_type] || c.product_type : c.variant].filter(Boolean).map(esc).join(" / ");
 const assetBtn = (id, name, sub) => `<span class="assetrow">${pic(S.byId[id], "thumb")}<button class="asset" data-open="${esc(id)}">${esc(name)}<span class="sub"><br>${sub}</span></button></span>`;
 const links = (id, cls = "") => (S.byId[id]?.links || []).map(l => `<a class="ext ${cls}" href="${esc(l.url)}" target="_blank" rel="noopener noreferrer" title="${l.exact ? "" : "Search for this name on "}${esc(l.label)}">${l.kind === "official" ? "Official page" : "Listings"}<span class="sub"> ${l.exact ? "" : "search, "}${esc(l.label)}</span></a>`).join("");
-const pic = (c, cls) => c?.image ? `<img class="${cls}" src="${esc(c.image.url)}" alt="${cls === "thumb" ? "" : esc(c.name)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.closest('figure')?.remove();this.remove()">` : "";
-const bar = v => `<div class="bar" role="img" aria-label="${Math.round(v)} out of 100"><i style="width:${Math.max(0, Math.min(100, v))}%"></i></div>`;
+const pic = (c, cls) => c?.image ? `<img class="${cls}" src="${esc(cls === "full" ? c.image.url.replace("_200w.", "_in_1000x1000.") : c.image.url)}" alt="${cls === "thumb" ? "" : esc(c.name)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.closest('figure')?.remove();this.remove()">` : "";
+const bar = v => !has(v) ? `<span class="muted">no data</span>` : `<div class="bar" role="img" aria-label="${Math.round(v)} out of 100"><i style="width:${Math.max(0, Math.min(100, v))}%"></i></div>`;
 document.addEventListener("click", e => {
   const o = e.target.closest("[data-open]");
   if (o) { e.preventDefault(); openAsset(o.dataset.open); return; }
@@ -225,13 +235,17 @@ document.addEventListener("click", e => {
 });
 
 /* ---------- screener ---------- */
-const COLS = [["name", "Asset", r => r.name, false], ["grade", "Grade", r => -r.overall, false], ["overall", "Score", r => r.overall, true],
-  ["clean_price", "Fair price", r => r.clean_price, true], ["gap", "Shown vs fair", r => r._gap, true], ["pump", "Pushed?", r => S.sig[r.card_id]?.pump_score ?? -1, false],
-  ["cost_to_move", "Cost to move it", r => r.cost_to_move, true], ["days_to_sell", "Days to sell", r => r.days_to_sell, true]];
+const BASE_COLS = [["name", "Asset", r => r.name, false], ["grade", "Grade", r => -r.overall, false], ["overall", "Score", r => r.overall, true],
+  ["clean_price", "Fair price", r => r.clean_price, true], ["gap", "Shown vs fair", r => r._gap, true], ["pump", "Pushed?", r => S.sig[r.card_id]?.pump_score ?? -1, false]];
+const BOOK_COLS = [["cost_to_move", "Cost to move it", r => r.cost_to_move, true, r => usd(r.cost_to_move, 0)], ["days_to_sell", "Days to sell", r => r.days_to_sell, true, r => has(r.days_to_sell) ? r.days_to_sell.toFixed(r.days_to_sell < 10 ? 1 : 0) : "–"]];
+const PRICE_COLS = [["ret30", "30-day change", r => r.metrics?.return_30d, true, r => pct(has(r.metrics?.return_30d) ? Math.expm1(r.metrics.return_30d) : null, 0, true)], ["low", "Lowest listing", r => r.metrics?.lowest_listing, true, r => usd(r.metrics?.lowest_listing)]];
+let COLS = BASE_COLS;
 const hasLinks = () => S.cards.some(c => c.links?.length);
 
 async function vScreen(el) {
-  S.cards.forEach(c => c._gap = has(c.naive_price) && c.clean_price ? c.naive_price / c.clean_price - 1 : null);
+  COLS = BASE_COLS.concat(S.po ? PRICE_COLS : BOOK_COLS);
+  if (S.po) COLS[4] = ["gap", "Market vs fair", r => r._gap, true];
+  S.cards.forEach(c => { const shown = S.po ? c.metrics?.market_today : c.naive_price; c._gap = has(shown) && c.clean_price ? shown / c.clean_price - 1 : null; });
   const f = S.f, games = (S.games || []).filter(g => g.cards);
   el.innerHTML = `<h1>Screener</h1>
   <p class="lede">Every asset graded A to F on how hard its price is to push, whether demand is real, how easily it sells and how steady it has been. Select one to read the reasons.</p>
@@ -259,7 +273,7 @@ async function vScreen(el) {
     <tbody>${rows.slice(0, f.shown).map(c => `<tr class="row" data-id="${esc(c.card_id)}">
       <td>${assetBtn(c.card_id, c.name, tagline(c))}</td><td>${slab(c.grade)}</td><td class="num">${c.overall.toFixed(0)}</td>
       <td class="num">${usd(c.clean_price)}</td><td class="num ${c._gap > .1 ? "bad" : ""}">${pct(c._gap, 0, true)}</td><td>${pump(S.sig[c.card_id])}</td>
-      <td class="num">${usd(c.cost_to_move, 0)}</td><td class="num">${has(c.days_to_sell) ? c.days_to_sell.toFixed(c.days_to_sell < 10 ? 1 : 0) : "–"}</td>${hasLinks() ? `<td>${links(c.card_id, "stack")}</td>` : ""}</tr>`).join("")}</tbody></table></div>
+      ${COLS.slice(6).map(k => `<td class="num">${k[4](c)}</td>`).join("")}${hasLinks() ? `<td>${links(c.card_id, "stack")}</td>` : ""}</tr>`).join("")}</tbody></table></div>
     <div class="more"><span>Showing ${Math.min(f.shown, rows.length)} of ${rows.length}</span>${rows.length > f.shown ? `<button class="btn quiet" id="showmore">Show 60 more</button>` : ""}</div>`;
   };
   const set = (k, v) => { f[k] = v; f.shown = 60; draw(); };
@@ -626,6 +640,7 @@ async function vMethod(el) {
   <h2>Grades</h2><div class="hero">${["A", "B", "C", "D", "F"].map((g, i) => `<div style="text-align:center">${slab(g)}<div class="sub">${["80 and up", "65 to 79", "50 to 64", "35 to 49", "under 35"][i]}</div></div>`).join("")}</div>
   <h2>What goes into each sub-score</h2><div class="cols">${SUBS.map(([k, t]) => `<div class="buybox"><h3>${t} <span class="muted">${pct(m.sub_score_weights[k])} of the score</span></h3>
     ${m.components[k].map(c => `<div style="padding:5px 0;border-top:1px solid var(--line)"><strong>${esc(words(c.key))}</strong> <span class="muted">${pct(c.weight)}</span><div class="sub">${esc(c.description)}</div></div>`).join("")}</div>`).join("")}</div>
+  <h2>When the source has prices only</h2><p class="lede">Some sources give a daily market price, a lowest listing and a typical listing, and nothing about who bought or sold. Then the hard-to-move sub-score and the buyer checks are left empty, not guessed. How often the market price changes stands in for how often the asset trades, and a spike is read by whether the market price followed or only the cheapest listing jumped.</p>
   <h2>Fair price</h2><p class="lede">The shown price on most sites is an average of recent sales, which one odd sale can move. The fair price here drops cancelled sales, counts one buyer's same-day purchases once, and holds back any sale more than 40% away until five such sales from four different buyers agree.</p>
   <h2>Sealed packs and boxes</h2><p class="lede">A sealed product also gets a rip value: the number of packs inside times what the set's singles are worth on average per pack. Sealed priced under its rip value is a setup. Sealed priced far above it only holds while it stays sealed and out of print.</p>
   <h2>How each market is treated</h2><div class="tablewrap"><table><thead><tr><th>Market</th><th>Sign of real use</th><th>Parts weighted up or down</th><th>Event risks</th></tr></thead><tbody>
@@ -644,14 +659,16 @@ async function openAsset(id) {
   if (!sheet.open) sheet.showModal();
   sheet.scrollTop = 0;
   const [d, hist, held] = await Promise.all([once("d" + id, () => soft(`/cards/${id}`)), once("h" + id, () => soft(`/cards/${id}/history`)), once("o" + id, () => soft(`/cards/${id}/holdouts`))]);
-  const g = d?.signals || S.sig[id], m = c.metrics || {}, cs = c.case || {for: [], against: []}, sealed = c.product_type !== "single";
+  const full = {...c, ...(d?.score || {})};
+  const g = d?.signals || S.sig[id], m = full.metrics || {}, cs = full.case || {for: [], against: []}, sealed = c.product_type !== "single";
   const comp = S.method?.components || {};
   const H = cols(hist);
   box.lastElementChild.outerHTML = `${c.image ? `<figure class="cardpic">${pic(c, "full")}<figcaption>Picture from ${esc(c.image.source)}</figcaption></figure>` : ""}<p class="verdict">${esc(c.verdict)}</p>
   ${c.links?.length ? `<p style="margin:0 0 14px">${links(id)}</p>` : ""}
-  <dl class="kv" style="clear:both"><div><dt>Fair price</dt><dd>${usd(c.clean_price)}</dd></div><div><dt>Shown price</dt><dd>${usd(c.naive_price)}</dd></div>
-    <div><dt>Lowest ask</dt><dd>${usd(g?.lowest_ask)}</dd></div><div><dt>Cost to push it 50%</dt><dd>${usd(c.cost_to_move, 0)}</dd></div>
-    <div><dt>Days to sell</dt><dd>${has(c.days_to_sell) ? c.days_to_sell.toFixed(1) : "–"}</dd></div><div><dt>30-day change</dt><dd>${pct(m.return_30d, 0, true)}</dd></div>
+  <dl class="kv" style="clear:both"><div><dt>Fair price</dt><dd>${usd(c.clean_price)}</dd></div><div><dt>${S.po ? "Market price today" : "Shown price"}</dt><dd>${usd(S.po ? m.market_today : c.naive_price)}</dd></div>
+    <div><dt>${S.po ? "Lowest listing, any condition" : "Lowest ask"}</dt><dd>${usd(S.po ? m.lowest_listing : g?.lowest_ask)}</dd></div>
+    ${S.po ? `<div><dt>Days the price moved, of 30</dt><dd>${has(m.price_moved_days_30d) ? m.price_moved_days_30d : "–"}</dd></div>` : `<div><dt>Cost to push it 50%</dt><dd>${usd(c.cost_to_move, 0)}</dd></div>
+    <div><dt>Days to sell</dt><dd>${has(c.days_to_sell) ? c.days_to_sell.toFixed(1) : "–"}</dd></div>`}<div><dt>30-day change</dt><dd>${pct(has(m.return_30d) ? Math.expm1(m.return_30d) : null, 0, true)}</dd></div>
     ${sealed ? `<div><dt>Worth opened</dt><dd>${usd(m.rip_value)}</dd></div><div><dt>Sealed premium</dt><dd>${pct(m.sealed_premium, 0, true)}</dd></div><div><dt>Print status</dt><dd>${m.in_print === true ? "In print" : m.in_print === false ? "Out of print" : "–"}</dd></div>` : ""}</dl>
   <h2>Price</h2><div class="chart" id="chart"></div>
   <h2>Is the price being pushed?</h2><div class="buybox">${g ? `<div style="display:flex;justify-content:space-between;align-items:center"><strong>Pump score ${Math.round(g.pump_score)}</strong>${pump(g)}</div>
@@ -662,17 +679,17 @@ async function openAsset(id) {
   <h2>Would the model buy it today?</h2><div class="buybox">${g ? `<strong class="${g.would_buy ? "good" : ""}">${g.would_buy ? "Yes" : g.passes_filters ? "Not yet: it passes the filters but shows no setup" : "No"}</strong>
     ${Object.keys(g.setups).length ? `<ul>${Object.entries(g.setups).map(([k, w]) => `<li><strong>${esc(words(k))}</strong>: ${esc(w)}</li>`).join("")}</ul>` : ""}
     ${g.blockers.length ? `<ul>${g.blockers.map(b => `<li>${esc(b)}</li>`).join("")}</ul>` : ""}` : `<span class="muted">No signal yet.</span>`}</div>
-  <h2>Score breakdown</h2><div>${SUBS.map(([k, t]) => `<details class="sub-score"><summary><div class="barrow"><span><strong>${t}</strong></span>${bar(c[k])}<span class="num">${c[k].toFixed(0)}</span></div></summary>
-    <div class="parts">${Object.entries(c.components?.[k] || {}).map(([p, v]) => `<div class="barrow" title="${esc((comp[k] || []).find(x => x.key === p)?.description || "")}"><span>${esc(words(p))}</span>${has(v) ? bar(v * 100) : `<span class="muted">no data</span>`}<span class="num">${has(v) ? (v * 100).toFixed(0) : ""}</span></div>`).join("")}</div></details>`).join("")}
+  <h2>Score breakdown</h2><div>${SUBS.map(([k, t]) => `<details class="sub-score"><summary><div class="barrow"><span><strong>${t}</strong></span>${bar(c[k])}<span class="num">${has(c[k]) ? c[k].toFixed(0) : ""}</span></div></summary>
+    <div class="parts">${Object.entries(full.components?.[k] || {}).map(([p, v]) => `<div class="barrow" title="${esc((comp[k] || []).find(x => x.key === p)?.description || "")}"><span>${esc(words(p))}</span>${has(v) ? bar(v * 100) : `<span class="muted">no data</span>`}<span class="num">${has(v) ? (v * 100).toFixed(0) : ""}</span></div>`).join("")}</div></details>`).join("")}
     <p class="muted" style="font-size:.85rem">Select a row to see its parts. Event risk on file: ${pct(c.event_risk)}. Confidence in this score: ${pct(c.score_confidence)}.</p></div>
   ${d?.spikes?.length ? `<h2>Past spikes</h2><div class="tablewrap"><table><thead><tr><th>Date</th><th>Read as</th><th class="num">Jump</th><th>Evidence</th></tr></thead><tbody>${d.spikes.map(s => `<tr><td>${esc(s.date)}</td>
     <td><span class="pill ${s.label === "manufactured" ? "pumped" : s.label === "organic" ? "clean" : "plain"}">${s.label === "organic" ? "real demand" : esc(s.label)}</span></td><td class="num">${s.spike_x.toFixed(2)}×</td>
     <td class="sub">${esc(s.evidence).replace(/\[(organic|manufactured)\] /g, "").split(" | ").join("; ")}</td></tr>`).join("")}</tbody></table></div>` : ""}
-  ${held?.length ? `<h2>Sales left out of the fair price</h2><div class="tablewrap"><table><thead><tr><th>Date</th><th class="num">Price</th><th class="num">Qty</th><th>Why</th></tr></thead><tbody>${held.slice(0, 15).map(s => `<tr><td>${esc(s.date)}</td><td class="num">${usd(s.price)}</td><td class="num">${n0(s.qty)}</td><td>${esc(s.held_reason)}</td></tr>`).join("")}</tbody></table></div>
+  ${held?.length && !S.po ? `<h2>Sales left out of the fair price</h2><div class="tablewrap"><table><thead><tr><th>Date</th><th class="num">Price</th><th class="num">Qty</th><th>Why</th></tr></thead><tbody>${held.slice(0, 15).map(s => `<tr><td>${esc(s.date)}</td><td class="num">${usd(s.price)}</td><td class="num">${n0(s.qty)}</td><td>${esc(s.held_reason)}</td></tr>`).join("")}</tbody></table></div>
     ${held.length > 15 ? `<p class="muted">${held.length - 15} more not shown.</p>` : ""}` : ""}`;
   drawChart($("#chart", box), H, d?.spikes || []);
 }
-const cols = h => !h ? null : Array.isArray(h) ? {date: h.map(r => r.date), clean: h.map(r => r.clean_price), shown: h.map(r => r.naive_price), ask: h.map(r => r.low_ask)} : h;
+const cols = h => !h ? null : Array.isArray(h) ? {date: h.map(r => r.date), clean: h.map(r => r.clean_price), shown: h.map(r => S.po ? r.market : r.naive_price), ask: h.map(r => r.low_ask)} : h;
 
 function drawChart(el, H, spikes) {
   if (!H || !H.date.length) { el.innerHTML = `<p class="muted">No price history.</p>`; return; }
@@ -682,7 +699,7 @@ function drawChart(el, H, spikes) {
   const line = a => { let d = "", pen = false; a.forEach((v, i) => { if (!has(v)) { pen = false; return; } d += (pen ? "L" : "M") + x(i).toFixed(1) + " " + y(v).toFixed(1); pen = true; }); return d; };
   const ticks = [lo, (lo + hi) / 2, hi];
   const marks = spikes.map(s => ({i: H.date.indexOf(s.date), s})).filter(k => k.i >= 0);
-  el.innerHTML = `<div class="legend"><span><i style="border-color:var(--accent)"></i>Fair price</span><span><i style="border-color:var(--warn);border-top-style:dashed"></i>Shown price</span><span><i style="border-color:var(--muted);border-top-width:1px"></i>Lowest ask</span>${marks.length ? `<span><i style="border-color:var(--bad);border-top-style:dotted"></i>Spike</span>` : ""}</div>
+  el.innerHTML = `<div class="legend"><span><i style="border-color:var(--accent)"></i>Fair price</span><span><i style="border-color:var(--warn);border-top-style:dashed"></i>${S.po ? "Market price" : "Shown price"}</span><span><i style="border-color:var(--muted);border-top-width:1px"></i>${S.po ? "Lowest listing" : "Lowest ask"}</span>${marks.length ? `<span><i style="border-color:var(--bad);border-top-style:dotted"></i>Spike</span>` : ""}</div>
   <svg viewBox="0 0 ${W} ${Ht}" role="img" aria-label="Fair price, shown price and lowest ask from ${esc(H.date[0])} to ${esc(H.date[n - 1])}">
     ${ticks.map(t => `<line x1="${L}" x2="${W - R}" y1="${y(t)}" y2="${y(t)}" stroke="var(--line)"/><text x="${L - 6}" y="${y(t) + 4}" text-anchor="end" font-size="11" fill="var(--muted)">${usd(t, t >= 100 ? 0 : 2)}</text>`).join("")}
     <text x="${L}" y="${Ht - 6}" font-size="11" fill="var(--muted)">${esc(H.date[0])}</text><text x="${W - R}" y="${Ht - 6}" text-anchor="end" font-size="11" fill="var(--muted)">${esc(H.date[n - 1])}</text>

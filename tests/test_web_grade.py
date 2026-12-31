@@ -22,7 +22,7 @@ const src = html.slice(html.indexOf('/* grade:start'), html.indexOf('/* grade:en
 const Grade = new Function(src + '; return Grade;')();
 const snap = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));
 const out = JSON.parse(fs.readFileSync(process.argv[4], 'utf8')).map(csv => {
-  try { return Grade.csv(csv, snap['/cards?limit=500&offset=0'], snap['/portfolio-config']); }
+  try { return Grade.csv(csv, snap['/cards'], snap['/portfolio-config']); }
   catch (e) { return {error: e.message}; }
 });
 process.stdout.write(JSON.stringify(out));
@@ -113,6 +113,6 @@ def test_snapshot_carries_what_the_page_grades_with(site):
     cfg = snap["/portfolio-config"]
     assert set(cfg) == {"aliases", "blend", "grades", "sub_scores", "game_aliases", "profiles"}
     assert "default" in cfg["profiles"] and abs(sum(cfg["blend"].values()) - 1) < 1e-9
-    row = snap["/cards?limit=500&offset=0"][0]
+    row = snap["/cards"][0]
     for field in ("card_id", "name", "set_code", "game_key", "clean_price", "naive_price", "overall", "grade", "metrics", "case"):
         assert field in row, field

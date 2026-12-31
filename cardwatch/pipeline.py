@@ -21,6 +21,9 @@ def run(tables, weights=None, setup_status=None):
     if listings is None or listings.empty:
         listings = pd.DataFrame(columns=["card_id", "date", "venue", "seller_id", "price", "qty", "seller_age_days"])
         tables = {**tables, "listings": listings}
+    # Price-only data (a daily price per card, no individual sales or listings): every check that needs buyers,
+    # sellers or order counts is switched off instead of being fed one made-up buyer per day.
+    price_only = bool(listings.empty and len(sales) and "venue" in sales.columns and (sales["venue"] == "history").all())
     dates = np.array(sorted(set(listings["date"]) | set(sales["date"])), dtype=object)
     dpos = {d: i for i, d in enumerate(dates)}
     grid = pd.MultiIndex.from_product([cards["card_id"], dates], names=["card_id", "date"]).to_frame(index=False)
@@ -29,6 +32,7 @@ def run(tables, weights=None, setup_status=None):
     prices = grid.merge(prices, on=["card_id", "date"], how="left")
     prices[["n_counted", "confidence"]] = prices[["n_counted", "confidence"]].fillna(0)
     daily = build_daily({**tables, "cards": cards}, prices, marked, dpos)
+    daily["price_only"] = int(price_only)
     daily_by = {cid: g.reset_index(drop=True) for cid, g in daily.groupby("card_id", sort=False)}
     calendar = tables.get("calendar")
     if calendar is None or calendar.empty:
@@ -51,13 +55,14 @@ def run(tables, weights=None, setup_status=None):
     truth = tables.get("truth")
     card = summarize(spikes, truth if truth is not None and len(truth) else None)
     card.update(asof=str(dates[-1]), cards=int(len(cards)), days=int(len(dates)), score_validation=validation)
-    alerts = sale_alerts(marked, daily)
+    alerts = sale_alerts(marked.iloc[:0] if price_only else marked, daily)
     signals = evaluate(scores, spikes, alerts, cards, dates, setup_status=setup_status)
     card["pump"] = signals["pump_label"].value_counts().to_dict()
     card["would_buy"] = int(signals["would_buy"].sum())
     card["tuned_weights_used"] = sorted(weights) if weights else []
     card["games"] = cards["game_key"].value_counts().to_dict()
     card["has_listings"] = bool(len(listings))
+    card["price_only"] = price_only
     return {"cards": cards, "daily": daily, "sales_marked": marked, "spikes": spikes, "scores": scores,
             "score_history": score_history, "alerts": alerts, "signals": signals, "scorecard": card}
 

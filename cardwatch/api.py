@@ -52,7 +52,7 @@ from .score import methodology
 
 SORTABLE = {"overall", "hard_to_move", "demand_is_real", "easy_to_sell", "price_is_steady", "cost_to_move", "clean_price",
             "event_risk", "score_confidence", "n_listings", "days_to_sell", "percentile", "reasons_for", "reasons_against"}
-HISTORY_COLS = ["date", "clean_price", "naive_price", "confidence", "low_ask", "n_listings", "n_sellers",
+HISTORY_COLS = ["date", "clean_price", "naive_price", "market", "confidence", "low_ask", "n_listings", "n_sellers",
                 "top_seller_share", "top3_seller_share", "cost_to_move", "next_copy_premium", "settled_qty", "buylist",
                 "mentions", "unique_authors", "tone", "deck_share", "graded_total"]
 
@@ -126,7 +126,9 @@ def create_app(db_path):
     def health():
         c = con()
         try:
-            return {"ok": store.has(c, "scores"), "scorecard_asof": (store.load_meta(c, "scorecard") or {}).get("asof")}
+            card = store.load_meta(c, "scorecard") or {}
+            return {"ok": store.has(c, "scores"), "scorecard_asof": card.get("asof"), "price_only": bool(card.get("price_only")),
+                    "simulated": bool(card.get("vs_ground_truth")), "source": store.load_meta(c, "data_source")}
         finally:
             c.close()
 
@@ -284,7 +286,7 @@ def create_app(db_path):
 
     @app.get("/pump")
     def pump(game: str = "", label: str = "", min_score: float = 35, set_code: str = "", subject: str = "",
-             variant: str = "", product_type: str = "", limit: int = Query(50, ge=1, le=500)):
+             variant: str = "", product_type: str = "", limit: int = Query(50, ge=1, le=20000)):
         where, params = _card_where(game, set_code, "", subject, variant, product_type=product_type)
         c = con()
         try:

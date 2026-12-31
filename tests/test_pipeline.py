@@ -1,4 +1,5 @@
 import json
+import re
 import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
@@ -408,7 +409,16 @@ def test_price_history_only_mode(multi):
     assert len(sc) == prices.card_id.nunique() and sc.overall.between(0, 100).all()
     comps = json.loads(sc.components.iloc[0])
     assert comps["hard_to_move"]["cost_to_move"] is None and comps["price_is_steady"]["low_volatility"] is not None
-    assert "no listing data" in sc["flags"].iloc[0]
+    # nothing that needs buyers, sellers or order counts is given a value, and the card says so
+    assert all(v is None for v in comps["hard_to_move"].values())
+    assert all(comps["demand_is_real"][k] is None for k in ("buyer_spread", "independent_buyers", "no_wash_pairs", "sales_complete"))
+    assert comps["easy_to_sell"]["sale_cadence"] is not None and comps["easy_to_sell"]["sales_depth"] is None
+    assert sc.hard_to_move.isna().all() and res["scorecard"]["price_only"] and len(res["alerts"]) == 0
+    assert any("prices only" in x for x in json.loads(sc["case"].iloc[0])["against"])
+    m = json.loads(sc.metrics.iloc[0])
+    assert m["price_only"] is True and 0 <= m["price_moved_days_30d"] <= 30
+    if len(res["spikes"]):
+        assert not res["spikes"].evidence.str.contains("buyers paid").any()
     out, panel = run_backtest(res["daily"], res["spikes"], tables["calendar"], res["sales_marked"], res["cards"], step=30)
     assert out["observations"] > 0 and out["bands"]
 
@@ -789,12 +799,18 @@ def test_web_app_is_served_and_exports_without_account_ids(tmp_path, sealed_mark
     info = export_snapshot(path, tmp_path / "site", sample_holdings=8)
     text = (tmp_path / "site" / "snapshot.json").read_text()
     snap = json.loads(text)
-    assert (tmp_path / "site" / "index.html").exists() and info["assets"] == len(snap["/cards?limit=500&offset=0"])
+    assert (tmp_path / "site" / "index.html").exists() and info["assets"] == len(snap["/cards"])
     assert "buyer_id" not in text and "seller_id" not in text
-    cid = snap["/cards?limit=500&offset=0"][0]["card_id"]
-    h = snap[f"/cards/{cid}/history"]
+    row = snap["/cards"][0]; cid = row["card_id"]
+    assert "components" not in row and "case" in row and "return_30d" in row["metrics"] and "links" in row
+    one_text = (tmp_path / "site" / "a" / f"{cid}.json").read_text(); one = json.loads(one_text)
+    assert "buyer_id" not in one_text and "seller_id" not in one_text
+    h = one["history"]
     assert len(h["date"]) == len(h["clean"]) == len(h["shown"]) == len(h["ask"]) > 0
-    assert snap["/portfolios/sample"]["grade"] in "ABCDF" and "signals" in snap[f"/cards/{cid}"]
+    assert one["score"]["components"]["price_is_steady"] and "signals" in one
+    assert len(list((tmp_path / "site" / "a").glob("*.json"))) == info["assets"]
+    assert len(snap["/pump?min_score=0&limit=20000"]) == info["assets"]
+    assert snap["/portfolios/sample"]["grade"] in "ABCDF"
 
 
 def test_every_asset_links_to_an_official_page_and_a_listing():
@@ -828,3 +844,125 @@ def test_card_pictures_come_from_a_named_source_and_only_when_known(multi_db):
     assert sf["source"] == "Scryfall" and "format=image" in sf["url"]
     rows = TestClient(create_app(multi_db)).get("/cards?limit=5").json()
     assert all(r["image"] is None for r in rows)                                          # simulated cards have no picture
+
+
+# ---------------- real data: TCGCSV importer (no network; a stand-in server) ----------------
+class _Resp:
+    def __init__(self, status=200, payload=None, text="", content=b""):
+        self.status_code, self._p, self.text, self.content = status, payload, text, content
+    def json(self):
+        return self._p
+    def raise_for_status(self):
+        assert self.status_code == 200, self.status_code
+
+
+class _FakeTCGCSV:
+    """Answers the same paths tcgcsv.com does, from a small made-up catalog shaped like the documented one."""
+    def __init__(self, tmp, days):
+        import py7zr
+        self.headers, self.calls, self.stamp = {}, [], "2026-12-30T20:05:56+0000"
+        self.cats = [{"categoryId": 1, "name": "Magic", "displayName": "Magic: The Gathering"},
+                     {"categoryId": 3, "name": "Pokemon", "displayName": "Pokemon"},
+                     {"categoryId": 68, "name": "One Piece Card Game", "displayName": "One Piece Card Game"}]
+        self.groups = {68: [{"groupId": 900, "name": "Awakening of the New Era", "abbreviation": "OP05", "categoryId": 68, "modifiedOn": "a"}],
+                       3: [{"groupId": 3170, "name": "SWSH12: Silver Tempest", "abbreviation": "SWSH12", "categoryId": 3, "modifiedOn": "a"},
+                           {"groupId": 3171, "name": "Empty Set", "abbreviation": "", "categoryId": 3, "modifiedOn": "a"}]}
+        card = lambda pid, name, num, rar: {"productId": pid, "name": name, "cleanName": name, "imageUrl": f"https://tcgplayer-cdn.tcgplayer.com/product/{pid}_200w.jpg",
+                                            "url": f"https://www.tcgplayer.com/product/{pid}/x", "extendedData": [{"name": "Number", "value": num}, {"name": "Rarity", "value": rar}, {"name": "CardText", "value": "long text"}]}
+        box = lambda pid, name: {"productId": pid, "name": name, "cleanName": name, "imageUrl": f"https://tcgplayer-cdn.tcgplayer.com/product/{pid}_200w.jpg",
+                                 "url": f"https://www.tcgplayer.com/product/{pid}/x", "extendedData": []}
+        self.products = {900: [card(1, "Monkey.D.Luffy (119) (Alternate Art)", "OP05-119", "SEC"), card(2, "Cheap Common", "OP05-001", "C"),
+                               box(3, "Awakening of the New Era Booster Box"), box(4, "Awakening of the New Era Booster Pack"),
+                               box(5, "OP05 Card Sleeves"), box(6, "Awakening of the New Era Booster Box Case")],
+                         3170: [card(451396, "Lugia VSTAR", "139/195", "Ultra Rare"), box(7, "Silver Tempest Elite Trainer Box")], 3171: None}
+        base = {1: 300.0, 2: 0.2, 3: 120.0, 4: 6.0, 5: 9.0, 6: 1500.0, 451396: 30.0, 7: 55.0}
+        def prices(gid, k):
+            out = []
+            for p in self.products[gid] or []:
+                m = round(base[p["productId"]] * (1 + 0.01 * k), 2)
+                out.append({"productId": p["productId"], "lowPrice": round(m * 0.8, 2), "midPrice": round(m * 1.1, 2), "highPrice": 9999.0,
+                            "marketPrice": m, "directLowPrice": None, "subTypeName": "Normal"})
+            if gid == 3170:
+                out.append({"productId": 451396, "lowPrice": 40.0, "midPrice": 50.0, "highPrice": 60.0, "marketPrice": None, "directLowPrice": None, "subTypeName": "Reverse Holofoil"})
+            return {"success": True, "errors": [], "results": out}
+        self.prices_now = lambda gid: prices(gid, days)
+        self.archives = {}
+        for k in range(days):
+            day = (pd.Timestamp("2026-12-30") - pd.Timedelta(days=days - k)).strftime("%Y-%m-%d")
+            if k == 2:
+                continue                                  # a day with no archive
+            src = tmp / "arc" / day
+            for cat, gs in self.groups.items():
+                for g in gs:
+                    if self.products[g["groupId"]]:
+                        f = src / str(cat) / str(g["groupId"]) / "prices"; f.parent.mkdir(parents=True, exist_ok=True)
+                        f.write_text(json.dumps(prices(g["groupId"], k)))
+            z = tmp / f"{day}.7z"
+            with py7zr.SevenZipFile(z, "w", filters=[{"id": py7zr.FILTER_PPMD, "order": 6, "mem": 24}]) as a:
+                a.writeall(src, day)
+            self.archives[day] = z.read_bytes()
+
+    def get(self, url, timeout=None):
+        path = url.replace("https://tcgcsv.com", ""); self.calls.append(path)
+        if path == "/last-updated.txt":
+            return _Resp(text=self.stamp)
+        if path == "/tcgplayer/categories":
+            return _Resp(payload={"results": self.cats})
+        m = re.fullmatch(r"/tcgplayer/(\d+)/groups", path)
+        if m:
+            return _Resp(payload={"results": self.groups.get(int(m.group(1)), [])})
+        m = re.fullmatch(r"/tcgplayer/(\d+)/(\d+)/(products|prices)", path)
+        if m:
+            gid = int(m.group(2))
+            if self.products[gid] is None:
+                return _Resp(status=404)
+            return _Resp(payload={"results": self.products[gid]} if m.group(3) == "products" else self.prices_now(gid))
+        m = re.fullmatch(r"/archive/tcgplayer/prices-(\d{4}-\d{2}-\d{2})\.ppmd\.7z", path)
+        if m:
+            return _Resp(content=self.archives[m.group(1)]) if m.group(1) in self.archives else _Resp(status=404)
+        raise AssertionError(path)
+
+
+def test_tcgcsv_import_brings_real_names_pictures_links_and_history(tmp_path):
+    import re as _re
+    globals().setdefault("re", _re)
+    from cardwatch import tcgcsv
+    fake = _FakeTCGCSV(tmp_path, days=70)
+    client = tcgcsv.Client(session=fake, pause=0)
+    tables, source = tcgcsv.sync(tmp_path / "data", games=("one_piece", "pokemon"), top=10, sealed_top=10, min_price=5.0, days=90, client=client, log=lambda *a: None)
+    assert fake.headers["User-Agent"].startswith("cardwatch/")
+    cards = tables["cards"].set_index("card_id")
+    luffy = cards.loc["tcg1-normal"]
+    assert luffy["name"] == "Monkey.D.Luffy (119) (Alternate Art)" and luffy["subject"] == "Monkey.D.Luffy" and luffy["game"] == "One Piece"
+    assert luffy["set_code"] == "OP05" and luffy["rarity"] == "SEC" and luffy["product_type"] == "single"
+    assert luffy["image_url"].endswith("/1_200w.jpg") and luffy["listing_url"] == "https://www.tcgplayer.com/product/1/x"
+    types = cards["product_type"].to_dict()
+    assert types["tcg3-normal"] == "box" and types["tcg4-normal"] == "pack" and types["tcg6-normal"] == "case" and types["tcg7-normal"] == "sealed"
+    assert "tcg2-normal" not in cards.index            # under the price floor
+    assert "tcg5-normal" not in cards.index            # sleeves are not an asset
+    assert "tcg451396-reverse-holofoil" not in cards.index      # no market price, so nothing to follow
+    q = tables["quotes"]; lq = q[q.card_id == "tcg1-normal"].sort_values("date")
+    assert len(lq) == 70 and lq.date.max() == "2026-12-30" and source["as_of"] == "2026-12-30"       # 69 archive days (one missing) + today
+    assert abs(lq.low_ask.iloc[-1] / lq.market.iloc[-1] - 0.8) < 0.01 and abs(lq.mid_ask.iloc[-1] / lq.market.iloc[-1] - 1.1) < 0.01
+    archive_calls = [c for c in fake.calls if c.startswith("/archive/")]
+    assert len(archive_calls) == 90 and len(set(archive_calls)) == 90      # each past day asked for exactly once
+
+    # a second sync on the same day asks for the timestamp and nothing else: no catalog, no archive, ever again
+    fake.calls.clear()
+    tcgcsv.sync(tmp_path / "data", games=("one_piece", "pokemon"), top=10, sealed_top=10, days=90, client=client, log=lambda *a: None)
+    assert fake.calls == ["/last-updated.txt"]
+
+    # the next day: prices for every set, products only for a set that changed, still no archive
+    fake.calls.clear(); fake.stamp = "2026-12-31T20:05:00+0000"; fake.groups[68][0]["modifiedOn"] = "b"
+    t2, _ = tcgcsv.sync(tmp_path / "data", games=("one_piece", "pokemon"), top=10, sealed_top=10, days=90, client=client, log=lambda *a: None)
+    assert sum(c.endswith("/products") for c in fake.calls) == 1 and not any(c.startswith("/archive/") for c in fake.calls)
+    assert t2["quotes"].date.max() == "2026-12-31"
+
+    res = run(t2)
+    sc = res["scores"].set_index("card_id")
+    assert res["scorecard"]["price_only"] and sc.loc["tcg1-normal", "clean_price"] > 300
+    from cardwatch.games import image_for, links_for
+    row = {**res["cards"].set_index("card_id").loc["tcg1-normal"].to_dict()}
+    assert image_for(row)["source"] == "tcgplayer-cdn.tcgplayer.com"
+    ln = {l["kind"]: l for l in links_for(row)}
+    assert ln["listing"]["exact"] and ln["listing"]["url"].endswith("/product/1/x") and "Monkey.D.Luffy" in ln["official"]["url"]
