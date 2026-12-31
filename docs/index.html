@@ -1,0 +1,479 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>cardwatch</title>
+<meta name="claude:search" content="cardwatch is a research desk for collectible assets: trading card singles, sealed packs and boxes, and sports cards. Screen assets by grade, see which prices look pushed, read the reasons for and against each one, check what the model would buy, grade a collection, and review the backtest. A dense table-and-detail-panel layout in white, ink and cobalt, like a price guide or stock screener.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&display=swap" rel="stylesheet">
+<style>
+/* Design: a price guide crossed with a grading slab. White surfaces on cool grey paper, ink text, one cobalt accent.
+   Colour otherwise only carries meaning: green = sound, amber = caution, red = pushed. Grades wear a slab label.
+   One family (Archivo): wide and heavy for names and numbers that matter, narrow for dense table text. */
+:root{--paper:#F1F3F0;--surface:#FFFFFF;--ink:#18222D;--muted:#5C6873;--line:#D9DED9;--accent:#2441C8;--accent-soft:#E6EAFB;
+--good:#1C7C4E;--warn:#A96A00;--bad:#C03328;--good-soft:#E2F2E9;--warn-soft:#F8EDD6;--bad-soft:#FAE4E1;--teal:#17728A;--orange:#B9531A}
+@media (prefers-color-scheme:dark){:root{--paper:#12171C;--surface:#1A2129;--ink:#E7ECEE;--muted:#9AA6B0;--line:#2B3540;--accent:#8FA2FF;--accent-soft:#232C4D;
+--good:#5CC592;--warn:#E0A84A;--bad:#F0786C;--good-soft:#17342A;--warn-soft:#3A2E14;--bad-soft:#40201D;--teal:#5FBAD1;--orange:#EE9460}}
+*{box-sizing:border-box}
+html{font-family:Archivo,system-ui,sans-serif;font-stretch:96%;color:var(--ink);background:var(--paper);font-size:15px;line-height:1.45}
+body{margin:0;min-height:100vh}
+button,input,select,textarea{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.shell{display:grid;grid-template-columns:208px minmax(0,1fr);min-height:100vh}
+.rail{background:var(--surface);border-right:1px solid var(--line);padding:20px 12px;position:sticky;top:0;height:100vh;display:flex;flex-direction:column;gap:20px}
+.brand{font-stretch:118%;font-weight:800;font-size:1.3rem;letter-spacing:-.02em;padding:0 8px}
+.brand small{display:block;font-stretch:92%;font-weight:400;font-size:.78rem;color:var(--muted);letter-spacing:0;margin-top:2px}
+.nav{display:flex;flex-direction:column;gap:2px}
+.nav a{display:flex;justify-content:space-between;align-items:center;padding:8px;border-radius:6px;color:var(--ink);text-decoration:none;font-weight:500}
+.nav a:hover{background:var(--paper)}
+.nav a[aria-current=page]{background:var(--ink);color:var(--surface)}
+.nav .count{font-size:.78rem;font-variant-numeric:tabular-nums;opacity:.75}
+.rail-foot{margin-top:auto;font-size:.78rem;color:var(--muted);padding:0 8px}
+.main{padding:24px 28px 64px;min-width:0}
+.notice{background:var(--warn-soft);border:1px solid var(--warn);border-radius:6px;padding:8px 12px;font-size:.87rem;margin-bottom:18px}
+h1{font-stretch:112%;font-weight:750;font-size:1.65rem;letter-spacing:-.02em;margin:0 0 4px}
+h2{font-stretch:108%;font-weight:700;font-size:1.08rem;margin:28px 0 10px}
+h3{font-weight:650;font-size:.95rem;margin:0 0 6px}
+.lede{color:var(--muted);max-width:70ch;margin:0 0 18px}
+.muted{color:var(--muted)} .num{font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+.good{color:var(--good)} .warn{color:var(--warn)} .bad{color:var(--bad)}
+@media (max-width:860px){.shell{grid-template-columns:1fr}.rail{position:static;height:auto;flex-direction:row;align-items:center;padding:10px 12px;gap:12px;border-right:0;border-bottom:1px solid var(--line);overflow-x:auto}
+.brand small,.rail-foot{display:none}.nav{flex-direction:row}.nav a{white-space:nowrap;gap:6px}.main{padding:16px 14px 48px}}
+</style>
+<div class="shell">
+  <header class="rail">
+    <div class="brand">cardwatch<small>Is this price real, and is it worth holding?</small></div>
+    <nav class="nav" id="nav" aria-label="Sections"></nav>
+    <div class="rail-foot" id="railfoot"></div>
+  </header>
+  <main class="main" id="main" tabindex="-1"><p class="muted">Loading the market…</p></main>
+</div>
+
+<style>
+.filters{display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin-bottom:14px}
+.field{display:flex;flex-direction:column;gap:3px;font-size:.8rem;color:var(--muted)}
+.field input,.field select{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:7px 9px;font-size:.93rem;color:var(--ink);min-width:0}
+.field input[type=search]{width:220px}.field input[type=number]{width:92px}
+.field.wide{flex-basis:100%}.seg{flex-wrap:wrap;width:fit-content}.seg .sub{opacity:.8;color:inherit}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden;background:var(--surface)}
+.seg button{border:0;background:none;padding:7px 11px;cursor:pointer;font-size:.9rem}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--surface)}
+.btn{border:1px solid var(--ink);background:var(--ink);color:var(--surface);border-radius:6px;padding:8px 14px;cursor:pointer;font-weight:600}
+.btn.quiet{background:none;color:var(--ink);border-color:var(--line)}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.tablewrap{background:var(--surface);border:1px solid var(--line);border-radius:8px;overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-stretch:88%;font-size:.93rem}
+th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}
+tbody tr:last-child td{border-bottom:0}
+th{font-weight:600;font-size:.8rem;color:var(--muted);white-space:nowrap;background:var(--surface);position:sticky;top:0}
+th button{all:unset;cursor:pointer;display:inline-flex;gap:4px;align-items:center}
+th button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+th[aria-sort] button{color:var(--ink)}
+tbody tr.row{cursor:pointer}tbody tr.row:hover{background:var(--paper)}
+.asset{all:unset;cursor:pointer;display:block;font-stretch:100%;font-weight:650;min-width:190px}
+.asset:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.sub{font-size:.8rem;color:var(--muted);font-weight:400}
+.slab{display:inline-grid;grid-template-rows:5px auto;width:30px;border:1.5px solid var(--ink);border-radius:3px;overflow:hidden;background:var(--surface);text-align:center;font-stretch:118%;font-weight:800;line-height:1.35}
+.slab::before{content:"";background:var(--g)}
+.slab.big{width:76px;grid-template-rows:12px auto;font-size:2.6rem;line-height:1.2;border-width:2px;border-radius:5px}
+.gA{--g:var(--good)}.gB{--g:var(--teal)}.gC{--g:var(--warn)}.gD{--g:var(--orange)}.gF{--g:var(--bad)}
+.pill{display:inline-block;border-radius:99px;padding:1px 9px;font-size:.8rem;font-weight:600;white-space:nowrap}
+.pill.clean,.pill.working{background:var(--good-soft);color:var(--good)}
+.pill.frothy,.pill.unproven,.pill.untested,.pill.speculative,.pill.thin{background:var(--warn-soft);color:var(--warn)}
+.pill.pumped,.pill.fishy{background:var(--bad-soft);color:var(--bad)}
+.pill.plain{background:var(--paper);color:var(--muted)}
+.pill.not{background:var(--bad-soft);color:var(--bad)}
+.ext{color:var(--accent);text-decoration:underline;text-underline-offset:2px;white-space:nowrap;font-size:.87rem}
+.ext+.ext{margin-left:14px}.ext.stack{display:block;margin:0}.linkrow{margin-top:8px}
+.more{display:flex;justify-content:space-between;align-items:center;margin-top:10px;font-size:.87rem;color:var(--muted)}
+.empty{background:var(--surface);border:1px dashed var(--line);border-radius:8px;padding:28px;color:var(--muted);max-width:70ch}
+.empty code,code{background:var(--paper);border-radius:4px;padding:1px 5px;font-size:.88em}
+.cards{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(330px,1fr))}
+.item{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:14px 16px}
+.item header{display:flex;gap:10px;align-items:flex-start;justify-content:space-between;margin-bottom:8px}
+.item ul,.reasons ul{margin:6px 0 0;padding-left:18px}.item li,.reasons li{margin:2px 0}
+.kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));background:var(--surface);border:1px solid var(--line);border-radius:8px;overflow:hidden;margin:0}
+.kv div{padding:10px 12px;border-right:1px solid var(--line);border-bottom:1px solid var(--line);margin:0 -1px -1px 0}
+.kv dt{font-size:.78rem;color:var(--muted)}.kv dd{margin:0;font-stretch:108%;font-weight:700;font-size:1.12rem;font-variant-numeric:tabular-nums}
+.bar{height:8px;background:var(--paper);border-radius:4px;overflow:hidden;min-width:60px}
+.bar i{display:block;height:100%;background:var(--accent);border-radius:4px}
+.barrow{display:grid;grid-template-columns:150px 1fr 52px;gap:10px;align-items:center;padding:4px 0;font-size:.9rem}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:20px}
+</style>
+
+<style>
+dialog.sheet{border:0;padding:0;margin:0 0 0 auto;height:100dvh;max-height:100dvh;width:min(720px,100vw);max-width:100vw;background:var(--paper);color:var(--ink);box-shadow:-8px 0 30px rgba(0,0,0,.22)}
+dialog.sheet::backdrop{background:rgba(10,16,22,.45)}
+.sheet-in{padding:20px 24px 48px}
+.sheet-top{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;position:sticky;top:0;background:var(--paper);padding:14px 0 10px;z-index:2;border-bottom:1px solid var(--line);margin-bottom:16px}
+.id{display:flex;gap:16px;align-items:center}
+.id h2{margin:0;font-size:1.4rem;font-stretch:112%}
+.verdict{font-size:1.02rem;max-width:62ch;margin:0 0 14px}
+.chart{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:12px 12px 6px}
+.chart svg{display:block;width:100%;height:auto;touch-action:none}
+.legend{display:flex;flex-wrap:wrap;gap:14px;font-size:.82rem;color:var(--muted);margin-bottom:4px}
+.legend i{display:inline-block;width:16px;height:0;border-top:2px solid;vertical-align:middle;margin-right:5px}
+.readout{font-size:.85rem;font-variant-numeric:tabular-nums;min-height:1.4em;color:var(--muted)}
+.meter{position:relative;height:10px;border-radius:5px;background:linear-gradient(to right,var(--good-soft) 0 35%,var(--warn-soft) 35% 60%,var(--bad-soft) 60% 100%);margin:8px 0 4px}
+.meter b{position:absolute;top:-4px;width:4px;height:18px;border-radius:2px;background:var(--ink);transform:translateX(-2px)}
+.scale{display:flex;justify-content:space-between;font-size:.75rem;color:var(--muted)}
+.reasons{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:14px}
+.reasons section{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:12px 14px;border-top:3px solid var(--c)}
+details.sub-score{border-bottom:1px solid var(--line)}
+details.sub-score summary{cursor:pointer;list-style:none}
+details.sub-score summary::-webkit-details-marker{display:none}
+details.sub-score .parts{padding:2px 0 10px 12px;font-size:.86rem}
+.parts .barrow{grid-template-columns:170px 1fr 40px}
+.parts .bar i{background:var(--muted)}
+.buybox{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:12px 14px}
+textarea{width:100%;min-height:130px;background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:10px;font-size:.88rem}
+.hero{display:flex;gap:20px;align-items:center;flex-wrap:wrap;margin-bottom:16px}
+</style>
+<dialog class="sheet" id="sheet" aria-labelledby="sheet-title"><div class="sheet-in" id="sheet-in"></div></dialog>
+
+<script>
+"use strict";
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const has = v => v !== null && v !== undefined && v === v;
+const usd = (v, d) => !has(v) ? "–" : "$" + Number(v).toLocaleString("en-US", {minimumFractionDigits: d ?? (Math.abs(v) >= 1000 ? 0 : 2), maximumFractionDigits: d ?? (Math.abs(v) >= 1000 ? 0 : 2)});
+const pct = (v, d = 0, sign = false) => { if (!has(v)) return "–"; const t = (v * 100).toFixed(d), z = +t === 0; return (sign && v > 0 && !z ? "+" : "") + (z ? t.replace("-", "") : t) + "%"; };
+const n0 = v => !has(v) ? "–" : Math.round(v).toLocaleString("en-US");
+const words = k => String(k).replace(/_/g, " ");
+const SUBS = [["hard_to_move", "Hard to move"], ["demand_is_real", "Real demand"], ["easy_to_sell", "Easy to sell"], ["price_is_steady", "Steady price"]];
+const VIEWS = [["screen", "Screener"], ["pushed", "Pushed prices"], ["buys", "Would buy"], ["callouts", "Callouts"], ["collection", "My collection"], ["record", "Track record"], ["method", "How it scores"]];
+const TYPE = {single: "Single", pack: "Pack", box: "Box", case: "Case"};
+
+const S = {snap: null, cards: [], byId: {}, sig: {}, games: [], health: {}, scorecard: null, method: null, simulated: false,
+  f: {q: "", game: "", type: "", grade: "", pump: "", min: "", max: "", score: "", sort: "overall", dir: -1, shown: 60}, cache: {}};
+
+async function api(path, opts) {
+  if (S.snap) {
+    if (path in S.snap) return S.snap[path];
+    throw new Error("This page is a saved snapshot, so that needs the running app.");
+  }
+  const r = await fetch(path, opts);
+  if (!r.ok) {
+    let msg = r.statusText;
+    try { msg = (await r.json()).detail || msg; } catch (e) {}
+    throw new Error(msg);
+  }
+  return r.json();
+}
+const soft = async path => { try { return await api(path); } catch (e) { return null; } };
+const once = (key, fn) => S.cache[key] ?? (S.cache[key] = fn());
+
+async function boot() {
+  try { const r = await fetch("snapshot.json"); if (r.ok) S.snap = await r.json(); } catch (e) {}
+  try {
+    S.health = await api("/health");
+    let rows = [], off = 0;
+    for (;;) {
+      const page = await api(`/cards?limit=500&offset=${off}`);
+      rows = rows.concat(page); off += 500;
+      if (page.length < 500 || S.snap || off >= 5000) break;
+    }
+    S.cards = rows; rows.forEach(c => S.byId[c.card_id] = c);
+    [S.games, S.scorecard, S.method] = await Promise.all([soft("/games"), soft("/scorecard"), soft("/methodology")]);
+    ((await soft("/pump?min_score=0&limit=500")) || []).forEach(g => S.sig[g.card_id] = g);
+    S.simulated = !!(S.scorecard && S.scorecard.vs_ground_truth);
+  } catch (e) {
+    $("#main").innerHTML = `<div class="empty"><h3>No market loaded yet</h3><p>${esc(e.message)}</p>
+      <p>Load data and score it, then reload this page:</p><p><code>cardwatch simulate --db market.db</code> or <code>cardwatch ingest DIR --db market.db</code>, then <code>cardwatch run --db market.db</code></p></div>`;
+    return;
+  }
+  const restore = d => { if (d && d.f) Object.assign(S.f, d.f); addEventListener("hashchange", route); route(); };
+  window.claude?.hot?.snapshot(() => ({f: S.f}));
+  window.claude?.hot?.ready ? window.claude.hot.ready(restore) : restore(window.claude?.hot?.data ?? {});
+}
+
+function route() {
+  const v = VIEWS.some(x => x[0] === location.hash.slice(1)) ? location.hash.slice(1) : "screen";
+  const pushed = Object.values(S.sig).filter(g => g.pump_score >= 35).length, buys = Object.values(S.sig).filter(g => g.would_buy).length;
+  const counts = {screen: S.cards.length, pushed, buys};
+  $("#nav").innerHTML = VIEWS.map(([k, t]) => `<a href="#${k}" ${k === v ? 'aria-current="page"' : ""}>${t}${k in counts ? `<span class="count">${counts[k]}</span>` : ""}</a>`).join("");
+  $("#railfoot").innerHTML = `Scored ${esc(S.cards[0]?.asof || "")}${S.snap ? "<br>Saved snapshot" : ""}<br>Evidence, not financial advice.`;
+  const m = $("#main");
+  m.innerHTML = notice() + `<div id="view"></div>`;
+  ({screen: vScreen, pushed: vPushed, buys: vBuys, callouts: vCallouts, collection: vCollection, record: vRecord, method: vMethod})[v]($("#view"))
+    ?.catch?.(e => $("#view").innerHTML = `<div class="empty">${esc(e.message)}</div>`);
+}
+const notice = () => S.simulated ? `<div class="notice" role="note"><strong>Simulated market.</strong> Every asset, price and result on this page comes from the built-in simulator, to show how the tool works. None of it describes a real card or box.</div>` : "";
+
+/* ---------- shared pieces ---------- */
+const slab = (g, big) => `<span class="slab g${esc(g)}${big ? " big" : ""}" title="Grade ${esc(g)}">${esc(g)}</span>`;
+const pump = g => g ? `<span class="pill ${esc(g.pump_label)}">${esc(g.pump_label)} ${Math.round(g.pump_score)}</span>` : `<span class="muted">–</span>`;
+const tagline = c => [c.game, c.set_code, c.product_type && c.product_type !== "single" ? TYPE[c.product_type] || c.product_type : c.variant].filter(Boolean).map(esc).join(" / ");
+const assetBtn = (id, name, sub) => `<button class="asset" data-open="${esc(id)}">${esc(name)}<span class="sub"><br>${sub}</span></button>`;
+const links = (id, cls = "") => (S.byId[id]?.links || []).map(l => `<a class="ext ${cls}" href="${esc(l.url)}" target="_blank" rel="noopener noreferrer" title="${l.exact ? "" : "Search for this name on "}${esc(l.label)}">${l.kind === "official" ? "Official page" : "Listings"}<span class="sub"> ${l.exact ? "" : "search, "}${esc(l.label)}</span></a>`).join("");
+const bar = v => `<div class="bar" role="img" aria-label="${Math.round(v)} out of 100"><i style="width:${Math.max(0, Math.min(100, v))}%"></i></div>`;
+document.addEventListener("click", e => {
+  const o = e.target.closest("[data-open]");
+  if (o) { e.preventDefault(); openAsset(o.dataset.open); return; }
+  const row = e.target.closest("tr.row");
+  if (row && !e.target.closest("button,a,input")) openAsset(row.dataset.id);
+});
+
+/* ---------- screener ---------- */
+const COLS = [["name", "Asset", r => r.name, false], ["grade", "Grade", r => -r.overall, false], ["overall", "Score", r => r.overall, true],
+  ["clean_price", "Fair price", r => r.clean_price, true], ["gap", "Shown vs fair", r => r._gap, true], ["pump", "Pushed?", r => S.sig[r.card_id]?.pump_score ?? -1, false],
+  ["cost_to_move", "Cost to move it", r => r.cost_to_move, true], ["days_to_sell", "Days to sell", r => r.days_to_sell, true]];
+const hasLinks = () => S.cards.some(c => c.links?.length);
+
+async function vScreen(el) {
+  S.cards.forEach(c => c._gap = has(c.naive_price) && c.clean_price ? c.naive_price / c.clean_price - 1 : null);
+  const f = S.f, games = (S.games || []).filter(g => g.cards);
+  el.innerHTML = `<h1>Screener</h1>
+  <p class="lede">Every asset graded A to F on how hard its price is to push, whether demand is real, how easily it sells and how steady it has been. Select one to read the reasons.</p>
+  <form class="filters" id="filters" onsubmit="return false">
+    <div class="field wide">Game<div class="seg" id="f-game">${[{key: "", label: "All games", cards: S.cards.length}, ...games].map(g => `<button type="button" data-v="${esc(g.key)}" aria-pressed="${f.game === g.key}">${esc(g.label)} <span class="sub">${g.cards}</span></button>`).join("")}</div></div>
+    <div class="field wide">Asset type<div class="seg" id="f-type">${[["", "All types"], ["single", "Singles"], ["sealed", "All sealed"], ["pack", "Packs"], ["box", "Boxes"]].map(([k, t]) => `<button type="button" data-v="${k}" aria-pressed="${f.type === k}">${t}</button>`).join("")}</div></div>
+    <label class="field">Card name<input type="search" id="f-q" placeholder="Name, set or character" value="${esc(f.q)}"></label>
+    <label class="field">Score at least<input type="number" id="f-score" min="0" max="100" step="5" placeholder="0" value="${esc(f.score)}"></label>
+    <label class="field">Grade<select id="f-grade"><option value="">Any</option>${["A", "B", "C", "D", "F"].map(g => `<option ${f.grade === g ? "selected" : ""}>${g}</option>`).join("")}</select></label>
+    <label class="field">Price looks<select id="f-pump"><option value="">Any</option>${["clean", "frothy", "pumped"].map(g => `<option ${f.pump === g ? "selected" : ""}>${g}</option>`).join("")}</select></label>
+    <label class="field">Min price<input type="number" id="f-min" min="0" step="1" value="${esc(f.min)}"></label>
+    <label class="field">Max price<input type="number" id="f-max" min="0" step="1" value="${esc(f.max)}"></label>
+    <button type="button" class="btn quiet" id="f-clear">Clear filters</button>
+  </form>
+  <div id="screen-out"></div>`;
+  const draw = () => {
+    const q = f.q.trim().toLowerCase(), col = COLS.find(c => c[0] === f.sort) || COLS[2];
+    let rows = S.cards.filter(c => (!q || `${c.name} ${c.card_id} ${c.subject || ""} ${c.set_code}`.toLowerCase().includes(q)) && (!f.game || c.game_key === f.game)
+      && (!f.type || (f.type === "sealed" ? c.product_type !== "single" : c.product_type === f.type)) && (!f.grade || c.grade === f.grade) && (f.score === "" || c.overall >= +f.score)
+      && (!f.pump || S.sig[c.card_id]?.pump_label === f.pump) && (f.min === "" || c.clean_price >= +f.min) && (f.max === "" || c.clean_price <= +f.max));
+    rows.sort((a, b) => { const x = col[2](a), y = col[2](b); return (!has(x) ? 1 : !has(y) ? -1 : typeof x === "string" ? x.localeCompare(y) * -f.dir : (x - y)) * f.dir; });
+    const out = $("#screen-out");
+    if (!rows.length) { out.innerHTML = `<div class="empty">No assets match these filters. Widen the price range or clear the filters.</div>`; return; }
+    out.innerHTML = `<div class="tablewrap"><table><thead><tr>${COLS.map(c => `<th class="${c[3] ? "num" : ""}" ${c[0] === f.sort ? `aria-sort="${f.dir < 0 ? "descending" : "ascending"}"` : ""}><button type="button" data-sort="${c[0]}">${c[1]}${c[0] === f.sort ? (f.dir < 0 ? " ▾" : " ▴") : ""}</button></th>`).join("")}${hasLinks() ? "<th>Check it yourself</th>" : ""}</tr></thead>
+    <tbody>${rows.slice(0, f.shown).map(c => `<tr class="row" data-id="${esc(c.card_id)}">
+      <td>${assetBtn(c.card_id, c.name, tagline(c))}</td><td>${slab(c.grade)}</td><td class="num">${c.overall.toFixed(0)}</td>
+      <td class="num">${usd(c.clean_price)}</td><td class="num ${c._gap > .1 ? "bad" : ""}">${pct(c._gap, 0, true)}</td><td>${pump(S.sig[c.card_id])}</td>
+      <td class="num">${usd(c.cost_to_move, 0)}</td><td class="num">${has(c.days_to_sell) ? c.days_to_sell.toFixed(c.days_to_sell < 10 ? 1 : 0) : "–"}</td>${hasLinks() ? `<td>${links(c.card_id, "stack")}</td>` : ""}</tr>`).join("")}</tbody></table></div>
+    <div class="more"><span>Showing ${Math.min(f.shown, rows.length)} of ${rows.length}</span>${rows.length > f.shown ? `<button class="btn quiet" id="showmore">Show 60 more</button>` : ""}</div>`;
+  };
+  const set = (k, v) => { f[k] = v; f.shown = 60; draw(); };
+  $("#f-q").oninput = e => set("q", e.target.value);
+  $("#f-score").oninput = e => set("score", e.target.value);
+  $("#f-grade").onchange = e => set("grade", e.target.value);
+  $("#f-pump").onchange = e => set("pump", e.target.value);
+  $("#f-min").oninput = e => set("min", e.target.value);
+  $("#f-max").oninput = e => set("max", e.target.value);
+  for (const k of ["game", "type"]) $("#f-" + k).onclick = e => { const b = e.target.closest("button"); if (!b) return; [...$("#f-" + k).children].forEach(x => x.setAttribute("aria-pressed", x === b)); set(k, b.dataset.v); };
+  $("#f-clear").onclick = () => { Object.assign(f, {q: "", game: "", type: "", grade: "", pump: "", min: "", max: "", score: ""}); vScreen(el); };
+  $("#screen-out").onclick = e => {
+    const s = e.target.closest("[data-sort]");
+    if (s) { if (f.sort === s.dataset.sort) f.dir = -f.dir; else { f.sort = s.dataset.sort; f.dir = s.dataset.sort === "name" ? 1 : -1; } draw(); }
+    if (e.target.id === "showmore") { f.shown += 60; draw(); }
+  };
+  draw();
+}
+
+/* ---------- pushed prices ---------- */
+async function vPushed(el) {
+  const rows = Object.values(S.sig).filter(g => g.pump_score >= 35).sort((a, b) => b.pump_score - a.pump_score);
+  el.innerHTML = `<h1>Pushed prices</h1><p class="lede">Assets whose price looks moved by a few accounts or by talk, not by broad buying. A pump score of 60 or more reads as pumped, 35 to 59 as frothy. These are signs to check, not proof of intent.</p>` +
+    (rows.length ? `<div class="cards">${rows.map(g => `<article class="item"><header><div>${assetBtn(g.card_id, g.name, tagline(g))}</div>${pump(g)}</header>
+      <div class="sub">Fair price ${usd(g.fair_price)}, lowest ask ${usd(g.lowest_ask)}</div><ul>${g.pump_reasons.map(r => `<li>${esc(r)}</li>`).join("")}</ul><div class="linkrow">${links(g.card_id)}</div></article>`).join("")}</div>`
+      : `<div class="empty">Nothing scores 35 or higher right now.</div>`);
+}
+
+/* ---------- would buy ---------- */
+async function vBuys(el) {
+  const [pos, trades] = await Promise.all([api("/positions"), soft("/trades")]);
+  const st = s => `<span class="pill ${s === "not working" ? "not" : esc(s)}">${esc(s)}</span>`;
+  el.innerHTML = `<h1>Would buy</h1><p class="lede">Assets that pass every filter and show at least one setup today. A setup is a reason the price might be behind the evidence. Each one is graded by the backtest, so trust the ones marked working over the rest.</p>` +
+    (pos.would_buy.length ? `<div class="cards">${pos.would_buy.map(g => `<article class="item"><header><div>${assetBtn(g.card_id, g.name, tagline(g))}</div>${slab(g.grade)}</header>
+      <div class="sub">Fair price ${usd(g.fair_price)}, lowest ask ${usd(g.lowest_ask)}, ${pump(g)}</div>
+      <ul>${Object.entries(g.setups).map(([k, why]) => `<li><strong>${esc(words(k))}</strong> ${st(g.setup_status?.[k] || "untested")}<br>${esc(why)}</li>`).join("")}</ul><div class="linkrow">${links(g.card_id)}</div></article>`).join("")}</div>`
+      : `<div class="empty">Nothing passes the filters with a setup today. That is a normal answer.</div>`) +
+    `<h2>When it would have bought</h2>` + (trades && trades.length ? `<p class="lede">Simulated positions from the backtest, valued at the fair price going in and coming out, with no fees. Held 45 days unless the price fell 20% or started to look pumped.</p>
+    <div class="tablewrap"><table><thead><tr><th>Asset</th><th>Bought</th><th>Why</th><th class="num">In</th><th class="num">Out</th><th class="num">Result</th><th>Ended</th></tr></thead><tbody>
+    ${trades.slice(0, 80).map(t => `<tr class="row" data-id="${esc(t.card_id)}"><td>${assetBtn(t.card_id, t.name, esc(t.game))}</td><td>${esc(t.entry_date)}</td><td>${t.setups.map(s => esc(words(s))).join(", ")}<div class="sub">${esc(t.why)}</div></td>
+      <td class="num">${usd(t.entry_price)}</td><td class="num">${usd(t.exit_price)}</td><td class="num ${t.net_return >= 0 ? "good" : "bad"}">${pct(t.net_return, 1, true)}</td><td>${t.status === "open" ? "still open" : esc(words(t.exit_reason || "")) + `<div class="sub">${t.days_held} days</div>`}</td></tr>`).join("")}</tbody></table></div>`
+    : `<div class="empty">No backtest yet. Run <code>cardwatch backtest --db market.db</code> to see every position the rules would have taken.</div>`) + `<p class="muted" style="margin-top:14px">${esc(pos.note)}</p>`;
+}
+
+/* ---------- callouts ---------- */
+async function vCallouts(el) {
+  const rows = await api("/callouts");
+  const head = {fishy: "Something looks off", speculative: "Priced on hope", thin: "Too thin to trust"};
+  const post = c => `${S.simulated ? "[SIMULATED DATA, NOT A REAL FINDING] " : ""}${c.name} (${c.set_code}) shows ${usd(c.displayed_price)} but the evidence behind it looks ${c.kind === "fishy" ? "off" : c.kind}:\n` +
+    c.evidence.map(x => "- " + x).join("\n") + `\nWhat would change my mind: ${c.would_clear_it.join("; ")}.`;
+  el.innerHTML = `<h1>Callouts</h1><p class="lede">Mid-priced assets where the shown price outruns the evidence. Each lists what was found and what would clear it. No seller or buyer is ever named.</p>` +
+    (rows.length ? `<div class="cards">${rows.map((c, i) => `<article class="item"><header><div>${assetBtn(c.card_id, c.name, tagline(c))}</div><span class="pill ${esc(c.kind)}">${esc(head[c.kind] || c.kind)}</span></header>
+      <div class="sub">Shown ${usd(c.displayed_price)}, fair ${usd(c.clean_price)}, grade ${esc(c.grade)}</div>
+      <ul>${c.evidence.map(r => `<li>${esc(r)}</li>`).join("")}</ul>
+      <p class="sub" style="margin:8px 0">Would clear it: ${c.would_clear_it.map(esc).join("; ")}</p>
+      <button class="btn quiet" data-copy="${i}">Copy as a post</button><div class="linkrow">${links(c.card_id)}</div></article>`).join("")}</div>` : `<div class="empty">Nothing in the default price band is worth calling out right now.</div>`);
+  el.onclick = async e => {
+    const b = e.target.closest("[data-copy]"); if (!b) return;
+    try { await navigator.clipboard.writeText(post(rows[+b.dataset.copy])); b.textContent = "Copied"; } catch (err) { b.textContent = "Copy was blocked"; }
+    setTimeout(() => b.textContent = "Copy as a post", 1800);
+  };
+}
+
+/* ---------- collection ---------- */
+async function vCollection(el) {
+  let pid = null; try { pid = localStorage.getItem("cardwatch.portfolio"); } catch (e) {}
+  let rep = S.snap ? await soft("/portfolios/sample") : pid ? await soft(`/portfolios/${pid}`) : null;
+  const share = (o, label) => `<div><h3>${label}</h3>${Object.entries(o || {}).slice(0, 6).map(([k, v]) => `<div class="barrow"><span>${esc(TYPE[k] || k)}</span>${bar(v * 100)}<span class="num">${pct(v)}</span></div>`).join("")}</div>`;
+  const draw = msg => {
+    el.innerHTML = `<h1>My collection</h1><p class="lede">Grade what you hold the same way single assets are graded, weighted by value. Export a CSV from Collectr or any tracker with a name, set and quantity column.</p>` +
+      (S.snap ? `<div class="notice">This saved snapshot shows a sample collection. Grading your own needs the running app: <code>cardwatch serve --db market.db</code></div>` :
+      `<form class="buybox" id="up" style="margin-bottom:18px"><label class="field">Choose the exported CSV<input type="file" id="c-file" accept=".csv,text/csv"></label>
+       <label class="field" style="margin-top:10px">or paste its contents<textarea id="c-text" placeholder="Product Name,Set,Quantity,Average Cost Paid"></textarea></label>
+       <div style="margin-top:10px;display:flex;gap:10px;align-items:center"><button class="btn" id="c-go">Grade collection</button>${rep ? `<button type="button" class="btn quiet" id="c-del">Remove saved collection</button>` : ""}<span class="bad" role="alert">${esc(msg || "")}</span></div></form>`) +
+      (rep ? `<div class="hero">${slab(rep.grade, true)}<div><h2 style="margin:0">${esc(rep.meaning)}, ${rep.score.toFixed(0)} out of 100</h2>
+        <div class="muted">${rep.cards} assets, ${n0(rep.copies)} copies, behaves like ${rep.effective_positions.toFixed(0)} equal positions</div></div></div>
+      <dl class="kv"><div><dt>Fair value</dt><dd>${usd(rep.value)}</dd></div><div><dt>Value at shown prices</dt><dd>${usd(rep.naive_value)}</dd></div>
+        <div><dt>Paid</dt><dd>${usd(rep.cost)}</dd></div><div><dt>Gain at fair value</dt><dd class="${rep.gain >= 0 ? "good" : "bad"}">${usd(rep.gain)}</dd></div>
+        <div><dt>Average days to sell</dt><dd>${has(rep.avg_exit_days) ? rep.avg_exit_days.toFixed(1) : "–"}</dd></div><div><dt>Fragile or pushed</dt><dd>${pct(rep.exposure.fragile_or_manipulated)}</dd></div></dl>
+      <div class="reasons" style="margin-top:16px"><section style="--c:var(--good)"><h3>Working for you</h3><ul>${rep.strengths.map(x => `<li>${esc(x)}</li>`).join("") || "<li class='muted'>Nothing stands out</li>"}</ul></section>
+        <section style="--c:var(--bad)"><h3>Risks</h3><ul>${rep.risks.map(x => `<li>${esc(x)}</li>`).join("") || "<li class='muted'>None flagged</li>"}</ul></section></div>
+      <h2>Where the value sits</h2><div class="cols">${share(rep.by_game, "By market")}${share(rep.by_product_type, "By form")}${share(rep.by_grade, "By grade")}</div>
+      <h2>Holdings</h2><div class="tablewrap"><table><thead><tr><th>Asset</th><th>Grade</th><th class="num">Qty</th><th class="num">Fair value</th><th class="num">Share</th><th class="num">Gain</th><th>Main risk</th></tr></thead><tbody>
+      ${rep.holdings.map(h => `<tr class="row" data-id="${esc(h.card_id)}"><td>${assetBtn(h.card_id, h.name, tagline(h))}</td><td>${slab(h.grade)}</td><td class="num">${n0(h.qty)}</td><td class="num">${usd(h.value)}</td><td class="num">${pct(h.weight, 1)}</td>
+        <td class="num ${h.gain >= 0 ? "good" : "bad"}">${has(h.gain) ? usd(h.gain) : "–"}</td><td>${esc(h.risks[0] || "")}</td></tr>`).join("")}</tbody></table></div>
+      ${rep.unmatched.length ? `<p class="muted" style="margin-top:10px">Not matched to a known asset: ${rep.unmatched.slice(0, 12).map(u => esc(u.name || u)).join(", ")}</p>` : ""}<p class="muted">${esc(rep.note || "")}</p>`
+      : S.snap ? "" : `<div class="empty">No collection graded yet. Add a CSV above.</div>`);
+    if (S.snap) return;
+    $("#up").onsubmit = async e => {
+      e.preventDefault();
+      const file = $("#c-file").files[0], text = file ? await file.text() : $("#c-text").value;
+      if (!text.trim()) return draw("Choose a CSV file or paste its contents first.");
+      $("#c-go").disabled = true; $("#c-go").textContent = "Grading…";
+      try {
+        rep = await api(pid ? `/portfolios/${pid}` : "/portfolios", {method: pid ? "PUT" : "POST", body: text});
+        pid = rep.portfolio_id; try { localStorage.setItem("cardwatch.portfolio", pid); } catch (err) {}
+        draw();
+      } catch (err) { draw(err.message); }
+    };
+    if ($("#c-del")) $("#c-del").onclick = async () => { try { await fetch(`/portfolios/${pid}`, {method: "DELETE"}); localStorage.removeItem("cardwatch.portfolio"); } catch (e) {} pid = null; rep = null; draw(); };
+  };
+  draw();
+}
+
+/* ---------- track record ---------- */
+async function vRecord(el) {
+  const [bt, su] = await Promise.all([soft("/backtest"), soft("/setups")]), sc = S.scorecard;
+  let h = `<h1>Track record</h1><p class="lede">A score is only worth reading if it was right before. Everything here is measured walk-forward: each score uses only what was known that day, then is checked against the next ${bt?.horizon_days || 30} days.</p>`;
+  if (sc) {
+    const m = sc.by_label.manufactured, o = sc.by_label.organic;
+    h += `<h2>Do flagged spikes fall back?</h2><dl class="kv"><div><dt>Spikes found</dt><dd>${sc.spikes_total}</dd></div>
+      <div><dt>Labelled manufactured</dt><dd>${m.labelled}</dd></div><div><dt>Of those, gave back half within 30 days</dt><dd>${pct(m.share_gave_back_half)}</dd></div>
+      <div><dt>Labelled real demand</dt><dd>${o.labelled}</dd></div><div><dt>Of those, gave back half</dt><dd>${pct(o.share_gave_back_half)}</dd></div></dl>`;
+  }
+  if (!bt || bt.detail) { el.innerHTML = h + `<h2>Backtest</h2><div class="empty">No backtest yet. Run <code>cardwatch backtest --db market.db</code>, then reload.</div>`; return; }
+  const worst = Math.max(...bt.bands.map(b => b.mean_drawdown));
+  h += `<h2>Does a higher score mean a calmer asset?</h2><p class="lede">${n0(bt.observations)} scores from ${esc(bt.first_date)} to ${esc(bt.last_date)}, sorted into five equal bands. The bar is the average drop over the following ${bt.horizon_days} days.</p>
+    <div class="buybox">${bt.bands.map(b => `<div class="barrow" style="grid-template-columns:170px 1fr 150px"><span>Score ${b.score_range[0].toFixed(0)} to ${b.score_range[1].toFixed(0)}</span>${bar(b.mean_drawdown / worst * 100)}<span class="num">${pct(b.mean_drawdown, 1)} drop, ${pct(b.share_manufactured)} pushed</span></div>`).join("")}</div>
+    <h2>Which parts of the score carry it?</h2><div class="tablewrap"><table><thead><tr><th>Part</th><th class="num">Link to later drops</th><th class="num">Dates it pointed the right way</th><th class="num">Link to later return</th></tr></thead><tbody>
+    ${[["overall", "Overall score"], ...SUBS].map(([k, t]) => { const x = bt.ic[k]; return x ? `<tr><td>${t}</td><td class="num">${x.fwd_drawdown.ic.toFixed(2)}</td><td class="num">${pct(x.fwd_drawdown.right_way)}</td><td class="num">${x.fwd_return.ic.toFixed(2)}</td></tr>` : ""; }).join("")}</tbody></table></div>
+    <p class="muted" style="margin-top:8px">Link is a rank correlation from -1 to 1. For drops, negative is good: higher scores were followed by smaller drops. The score is built to find fragile prices, so its link to return is weak by design.</p>`;
+  if (su && su.setups) {
+    const b = su.baseline_buy_anything_that_passes_filters;
+    h += `<h2>Which setups have earned their place?</h2><p class="lede">A setup counts as working only if it beat buying anything that passes the filters (${pct(b.mean_net, 1, true)} on average over ${n0(b.entries)} entries) across at least 10 trades.</p>
+    <div class="tablewrap"><table><thead><tr><th>Setup</th><th>Status</th><th class="num">Trades</th><th class="num">Gained</th><th class="num">Average</th><th class="num">Worst</th><th class="num">Against baseline</th></tr></thead><tbody>
+    ${Object.entries(su.setups).map(([k, s]) => `<tr><td><strong>${esc(words(k))}</strong><div class="sub">${esc(s.description)}</div></td><td><span class="pill ${s.status === "not working" ? "not" : esc(s.status)}">${esc(s.status)}</span></td><td class="num">${s.trades}</td>
+      <td class="num">${pct(s.win_rate)}</td><td class="num">${pct(s.mean_net, 1, true)}</td><td class="num">${pct(s.worst, 1, true)}</td><td class="num ${s.vs_baseline > 0 ? "good" : s.vs_baseline < 0 ? "bad" : ""}">${pct(s.vs_baseline, 1, true)}</td></tr>`).join("")}</tbody></table></div>`;
+  }
+  h += `<h2>By market</h2><div class="tablewrap"><table><thead><tr><th>Market</th><th class="num">Scores tested</th><th class="num">Link to later drops</th><th class="num">Drop, lowest band</th><th class="num">Drop, highest band</th></tr></thead><tbody>
+    ${Object.entries(bt.by_game).map(([k, g]) => `<tr><td>${esc((S.games || []).find(x => x.key === k)?.label || k)}</td><td class="num">${n0(g.observations)}</td><td class="num">${g.ic_drawdown.ic.toFixed(2)}</td><td class="num">${pct(g.drawdown_bottom_vs_top[0], 1)}</td><td class="num">${pct(g.drawdown_bottom_vs_top[1], 1)}</td></tr>`).join("")}</tbody></table></div>
+    <p class="muted" style="margin-top:8px">Positions are valued at the fair price in and out, with no fees. ${esc(bt.basket?.note || "")}</p>`;
+  el.innerHTML = h;
+}
+
+/* ---------- method ---------- */
+async function vMethod(el) {
+  const m = S.method; if (!m) { el.innerHTML = `<div class="empty">The scoring notes could not be loaded.</div>`; return; }
+  el.innerHTML = `<h1>How it scores</h1><p class="lede">Four sub-scores, each built from measurable parts, blended into one score and scaled down for known event risk such as a reprint or an injury. ${esc(m.note || "")}</p>
+  <h2>Grades</h2><div class="hero">${["A", "B", "C", "D", "F"].map((g, i) => `<div style="text-align:center">${slab(g)}<div class="sub">${["80 and up", "65 to 79", "50 to 64", "35 to 49", "under 35"][i]}</div></div>`).join("")}</div>
+  <h2>What goes into each sub-score</h2><div class="cols">${SUBS.map(([k, t]) => `<div class="buybox"><h3>${t} <span class="muted">${pct(m.sub_score_weights[k])} of the score</span></h3>
+    ${m.components[k].map(c => `<div style="padding:5px 0;border-top:1px solid var(--line)"><strong>${esc(words(c.key))}</strong> <span class="muted">${pct(c.weight)}</span><div class="sub">${esc(c.description)}</div></div>`).join("")}</div>`).join("")}</div>
+  <h2>Fair price</h2><p class="lede">The shown price on most sites is an average of recent sales, which one odd sale can move. The fair price here drops cancelled sales, counts one buyer's same-day purchases once, and holds back any sale more than 40% away until five such sales from four different buyers agree.</p>
+  <h2>Sealed packs and boxes</h2><p class="lede">A sealed product also gets a rip value: the number of packs inside times what the set's singles are worth on average per pack. Sealed priced under its rip value is a setup. Sealed priced far above it only holds while it stays sealed and out of print.</p>
+  <h2>How each market is treated</h2><div class="tablewrap"><table><thead><tr><th>Market</th><th>Sign of real use</th><th>Parts weighted up or down</th><th>Event risks</th></tr></thead><tbody>
+  ${m.games.map(g => `<tr><td><strong>${esc(g.label)}</strong></td><td>${esc(g.play_signal)}</td><td>${Object.entries(g.weight_multipliers).map(([k, v]) => `${esc(words(k))} ×${v}`).join(", ") || "standard weights"}</td><td>${Object.keys(g.event_risks).map(k => esc(words(k))).join(", ")}</td></tr>`).join("")}</tbody></table></div>`;
+}
+
+/* ---------- asset sheet ---------- */
+const sheet = $("#sheet");
+sheet.addEventListener("click", e => { if (e.target === sheet || e.target.closest("[data-close]")) sheet.close(); });
+
+async function openAsset(id) {
+  const c = S.byId[id]; if (!c) return;
+  const box = $("#sheet-in");
+  box.innerHTML = `<div class="sheet-top"><div class="id">${slab(c.grade, true)}<div><h2 id="sheet-title">${esc(c.name)}</h2><div class="muted">${tagline(c)}${c.subject ? " / " + esc(c.subject) : ""}</div>
+    <div class="muted">Score ${c.overall.toFixed(0)}, ${c.percentile >= 99 ? "the top of its market" : `higher than ${c.percentile}% of its market`}</div></div></div><button class="btn quiet" data-close>Close</button></div><p class="muted">Loading…</p>`;
+  if (!sheet.open) sheet.showModal();
+  sheet.scrollTop = 0;
+  const [d, hist, held] = await Promise.all([once("d" + id, () => soft(`/cards/${id}`)), once("h" + id, () => soft(`/cards/${id}/history`)), once("o" + id, () => soft(`/cards/${id}/holdouts`))]);
+  const g = d?.signals || S.sig[id], m = c.metrics || {}, cs = c.case || {for: [], against: []}, sealed = c.product_type !== "single";
+  const comp = S.method?.components || {};
+  const H = cols(hist);
+  box.lastElementChild.outerHTML = `<p class="verdict">${esc(c.verdict)}</p>
+  ${c.links?.length ? `<p style="margin:0 0 14px">${links(id)}</p>` : ""}
+  <dl class="kv"><div><dt>Fair price</dt><dd>${usd(c.clean_price)}</dd></div><div><dt>Shown price</dt><dd>${usd(c.naive_price)}</dd></div>
+    <div><dt>Lowest ask</dt><dd>${usd(g?.lowest_ask)}</dd></div><div><dt>Cost to push it 50%</dt><dd>${usd(c.cost_to_move, 0)}</dd></div>
+    <div><dt>Days to sell</dt><dd>${has(c.days_to_sell) ? c.days_to_sell.toFixed(1) : "–"}</dd></div><div><dt>30-day change</dt><dd>${pct(m.return_30d, 0, true)}</dd></div>
+    ${sealed ? `<div><dt>Worth opened</dt><dd>${usd(m.rip_value)}</dd></div><div><dt>Sealed premium</dt><dd>${pct(m.sealed_premium, 0, true)}</dd></div><div><dt>Print status</dt><dd>${m.in_print === true ? "In print" : m.in_print === false ? "Out of print" : "–"}</dd></div>` : ""}</dl>
+  <h2>Price</h2><div class="chart" id="chart"></div>
+  <h2>Is the price being pushed?</h2><div class="buybox">${g ? `<div style="display:flex;justify-content:space-between;align-items:center"><strong>Pump score ${Math.round(g.pump_score)}</strong>${pump(g)}</div>
+    <div class="meter"><b style="left:${g.pump_score}%"></b></div><div class="scale"><span>clean</span><span style="margin-left:14%">frothy from 35</span><span>pumped from 60</span></div>
+    ${g.pump_reasons.length ? `<ul>${g.pump_reasons.map(r => `<li>${esc(r)}</li>`).join("")}</ul>` : `<p class="muted" style="margin:8px 0 0">No sign of a pushed price.</p>`}` : `<span class="muted">No signal yet.</span>`}</div>
+  <h2>Reasons</h2><div class="reasons"><section style="--c:var(--good)"><h3>For</h3><ul>${cs.for.map(x => `<li>${esc(x)}</li>`).join("") || "<li class='muted'>Nothing stands out</li>"}</ul></section>
+    <section style="--c:var(--bad)"><h3>Against</h3><ul>${cs.against.map(x => `<li>${esc(x)}</li>`).join("") || "<li class='muted'>Nothing flagged</li>"}</ul></section></div>
+  <h2>Would the model buy it today?</h2><div class="buybox">${g ? `<strong class="${g.would_buy ? "good" : ""}">${g.would_buy ? "Yes" : g.passes_filters ? "Not yet: it passes the filters but shows no setup" : "No"}</strong>
+    ${Object.keys(g.setups).length ? `<ul>${Object.entries(g.setups).map(([k, w]) => `<li><strong>${esc(words(k))}</strong>: ${esc(w)}</li>`).join("")}</ul>` : ""}
+    ${g.blockers.length ? `<ul>${g.blockers.map(b => `<li>${esc(b)}</li>`).join("")}</ul>` : ""}` : `<span class="muted">No signal yet.</span>`}</div>
+  <h2>Score breakdown</h2><div>${SUBS.map(([k, t]) => `<details class="sub-score"><summary><div class="barrow"><span><strong>${t}</strong></span>${bar(c[k])}<span class="num">${c[k].toFixed(0)}</span></div></summary>
+    <div class="parts">${Object.entries(c.components?.[k] || {}).map(([p, v]) => `<div class="barrow" title="${esc((comp[k] || []).find(x => x.key === p)?.description || "")}"><span>${esc(words(p))}</span>${has(v) ? bar(v * 100) : `<span class="muted">no data</span>`}<span class="num">${has(v) ? (v * 100).toFixed(0) : ""}</span></div>`).join("")}</div></details>`).join("")}
+    <p class="muted" style="font-size:.85rem">Select a row to see its parts. Event risk on file: ${pct(c.event_risk)}. Confidence in this score: ${pct(c.score_confidence)}.</p></div>
+  ${d?.spikes?.length ? `<h2>Past spikes</h2><div class="tablewrap"><table><thead><tr><th>Date</th><th>Read as</th><th class="num">Jump</th><th>Evidence</th></tr></thead><tbody>${d.spikes.map(s => `<tr><td>${esc(s.date)}</td>
+    <td><span class="pill ${s.label === "manufactured" ? "pumped" : s.label === "organic" ? "clean" : "plain"}">${s.label === "organic" ? "real demand" : esc(s.label)}</span></td><td class="num">${s.spike_x.toFixed(2)}×</td>
+    <td class="sub">${esc(s.evidence).replace(/\[(organic|manufactured)\] /g, "").split(" | ").join("; ")}</td></tr>`).join("")}</tbody></table></div>` : ""}
+  ${held?.length ? `<h2>Sales left out of the fair price</h2><div class="tablewrap"><table><thead><tr><th>Date</th><th class="num">Price</th><th class="num">Qty</th><th>Why</th></tr></thead><tbody>${held.slice(0, 15).map(s => `<tr><td>${esc(s.date)}</td><td class="num">${usd(s.price)}</td><td class="num">${n0(s.qty)}</td><td>${esc(s.held_reason)}</td></tr>`).join("")}</tbody></table></div>
+    ${held.length > 15 ? `<p class="muted">${held.length - 15} more not shown.</p>` : ""}` : ""}`;
+  drawChart($("#chart", box), H, d?.spikes || []);
+}
+const cols = h => !h ? null : Array.isArray(h) ? {date: h.map(r => r.date), clean: h.map(r => r.clean_price), shown: h.map(r => r.naive_price), ask: h.map(r => r.low_ask)} : h;
+
+function drawChart(el, H, spikes) {
+  if (!H || !H.date.length) { el.innerHTML = `<p class="muted">No price history.</p>`; return; }
+  const W = 660, Ht = 240, L = 46, R = 10, T = 10, B = 24, n = H.date.length;
+  const all = [...H.clean, ...H.shown, ...H.ask].filter(has), lo = Math.min(...all), hi = Math.max(...all), pad = (hi - lo || 1) * .06;
+  const x = i => L + (W - L - R) * (n > 1 ? i / (n - 1) : 0), y = v => T + (Ht - T - B) * (1 - (v - (lo - pad)) / (hi - lo + 2 * pad));
+  const line = a => { let d = "", pen = false; a.forEach((v, i) => { if (!has(v)) { pen = false; return; } d += (pen ? "L" : "M") + x(i).toFixed(1) + " " + y(v).toFixed(1); pen = true; }); return d; };
+  const ticks = [lo, (lo + hi) / 2, hi];
+  const marks = spikes.map(s => ({i: H.date.indexOf(s.date), s})).filter(k => k.i >= 0);
+  el.innerHTML = `<div class="legend"><span><i style="border-color:var(--accent)"></i>Fair price</span><span><i style="border-color:var(--warn);border-top-style:dashed"></i>Shown price</span><span><i style="border-color:var(--muted);border-top-width:1px"></i>Lowest ask</span>${marks.length ? `<span><i style="border-color:var(--bad);border-top-style:dotted"></i>Spike</span>` : ""}</div>
+  <svg viewBox="0 0 ${W} ${Ht}" role="img" aria-label="Fair price, shown price and lowest ask from ${esc(H.date[0])} to ${esc(H.date[n - 1])}">
+    ${ticks.map(t => `<line x1="${L}" x2="${W - R}" y1="${y(t)}" y2="${y(t)}" stroke="var(--line)"/><text x="${L - 6}" y="${y(t) + 4}" text-anchor="end" font-size="11" fill="var(--muted)">${usd(t, t >= 100 ? 0 : 2)}</text>`).join("")}
+    <text x="${L}" y="${Ht - 6}" font-size="11" fill="var(--muted)">${esc(H.date[0])}</text><text x="${W - R}" y="${Ht - 6}" text-anchor="end" font-size="11" fill="var(--muted)">${esc(H.date[n - 1])}</text>
+    ${marks.map(k => `<line x1="${x(k.i)}" x2="${x(k.i)}" y1="${T}" y2="${Ht - B}" stroke="var(${k.s.label === "manufactured" ? "--bad" : "--good"})" stroke-dasharray="2 3"/>`).join("")}
+    <path d="${line(H.ask)}" fill="none" stroke="var(--muted)" stroke-width="1"/><path d="${line(H.shown)}" fill="none" stroke="var(--warn)" stroke-width="1.6" stroke-dasharray="5 3"/>
+    <path d="${line(H.clean)}" fill="none" stroke="var(--accent)" stroke-width="2.2" stroke-linejoin="round"/>
+    <line id="xh" y1="${T}" y2="${Ht - B}" stroke="var(--ink)" stroke-width="1" visibility="hidden"/></svg>
+  <div class="readout" id="ro">Move across the chart to read a day.</div>`;
+  const svg = $("svg", el), xh = $("#xh", el), ro = $("#ro", el);
+  svg.addEventListener("pointermove", e => {
+    const r = svg.getBoundingClientRect(), px = (e.clientX - r.left) / r.width * W, i = Math.max(0, Math.min(n - 1, Math.round((px - L) / (W - L - R) * (n - 1))));
+    xh.setAttribute("x1", x(i)); xh.setAttribute("x2", x(i)); xh.setAttribute("visibility", "visible");
+    const k = marks.find(q => q.i === i);
+    ro.innerHTML = `<strong style="color:var(--ink)">${esc(H.date[i])}</strong> &nbsp; fair ${usd(H.clean[i])} &nbsp; shown ${usd(H.shown[i])} &nbsp; lowest ask ${usd(H.ask[i])}${k ? ` &nbsp; <span class="${k.s.label === "manufactured" ? "bad" : "good"}">spike read as ${k.s.label === "organic" ? "real demand" : esc(k.s.label)}</span>` : ""}`;
+  });
+  svg.addEventListener("pointerleave", () => xh.setAttribute("visibility", "hidden"));
+}
+
+boot();
+</script>
+</body>
+</html>

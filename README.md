@@ -1,11 +1,14 @@
 # cardwatch
 
+**Live demo:** https://suryaj13.github.io/cardwatch/ (simulated market; every price on it is made up by the built-in simulator)
+
 Research tool for someone deciding which trading cards are worth holding. It covers One Piece, Magic,
 Pokémon and sports cards with one pipeline and a profile per game. For every card it produces:
 
 **Web app.** `cardwatch serve --db market.db` opens it at http://127.0.0.1:8000: a screener, pushed prices,
 what the model would buy, callouts, collection grading and the track record, with a detail panel per asset.
-`cardwatch export-ui out --db market.db` saves the same app with a frozen copy of the data, to host as static files.
+`cardwatch export-ui out --db market.db` saves the same app with a frozen copy of the data, to host as static files. The live demo is that export, committed in `docs/` and served by GitHub Pages;
+refresh it with `cardwatch export-ui docs --db market.db`.
 
 **Singles and sealed product.** Packs, boxes and cases are scored as assets next to singles (`product_type` in
 `cards.csv`). With a `set_contents.csv` of pull rates, each sealed product also gets a rip value (what its
