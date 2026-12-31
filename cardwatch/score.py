@@ -213,7 +213,8 @@ def score_cards(daily_by, spikes, calendar, dates, marked, cards, asof_i=None, w
             same = ~(np.abs(np.diff(mk)) > 1e-9)
             moved30 = int((~same[-WINDOW:]).sum()) if len(same) else 0
             still = _longest_zero_run((~same[-60:]).astype(float)) if len(same) else 0
-            mid_gap = x["mid_ask"] / clean - 1 if clean and x["mid_ask"] == x["mid_ask"] and x["mid_ask"] > 0 else None
+            # the typical listing against today's market price (not the fair price, which lags on purpose)
+            mid_gap = x["mid_ask"] / mk[-1] - 1 if mk[-1] == mk[-1] and mk[-1] > 0 and x["mid_ask"] == x["mid_ask"] and x["mid_ask"] > 0 else None
             hard = {k: None for k in hard}
             for k in ("buyer_spread", "sales_complete", "independent_buyers", "no_wash_pairs", "sales_counted", "talk_backed_by_trades"):
                 demand[k] = None
@@ -221,6 +222,9 @@ def score_cards(daily_by, spikes, calendar, dates, marked, cards, asof_i=None, w
                 sell[k] = None
             sell["sale_cadence"] = _clip(moved30 / 15)
             sell["no_dry_spells"] = _clip(1 - still / 30)
+        recent = (g["market"] if po else g["clean_price"]).tail(WINDOW).to_numpy(float)
+        recent = recent[recent == recent]
+        off_high = float(1 - recent[-1] / recent.max()) if len(recent) > 5 and recent.max() > 0 else None
         comps = {"hard_to_move": hard, "demand_is_real": demand, "easy_to_sell": sell, "price_is_steady": steady}
         subs = {k: _mean(v, cw_by[gk][k]) for k, v in comps.items()}
         have = {k: v for k, v in subs.items() if v is not None}
@@ -413,6 +417,7 @@ def score_cards(daily_by, spikes, calendar, dates, marked, cards, asof_i=None, w
             "manipulation_talk_30d": manip_talk, "price_only": po, "price_moved_days_30d": moved30,
             "longest_unchanged_days": still, "typical_listing_vs_fair": _num(mid_gap),
             "market_today": _num(x["market"], 2) if po and x["market"] == x["market"] else None,
+            "off_30d_high": _num(off_high),
             "lowest_listing": _num(x["low_ask"], 2) if x["low_ask"] == x["low_ask"] else None,
         }
         rows.append({

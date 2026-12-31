@@ -223,3 +223,52 @@ def simulate(n_cards=200, days=150, seed=7, start="2026-08-01", games=("one_piec
         "calendar": pd.DataFrame(cal, columns=["card_id", "date", "kind", "probability", "note"]),
         "truth": pd.DataFrame(truth, columns=["card_id", "date", "day_index", "kind"]),
     }
+
+
+def simulate_price_only(n_cards=300, days=120, seed=11, start="2026-09-01"):
+    """A price-only market shaped like TCGplayer data (market, lowest and typical listing per day; nothing else),
+    with known events, to check what the model can and cannot tell from prices alone.
+
+    Events: real_move (the sales-based market price steps up and holds, listings follow), ask_spike (cheap copies
+    are bought out, so the lowest listing jumps while the market price barely moves, then it reverts) and
+    pump_dump (the market price runs up over a few days on thin trading and gives most of it back).
+    Returns (price history frame for ingest.from_price_history, truth frame)."""
+    rng = np.random.default_rng(seed)
+    dates = pd.date_range(start, periods=days).strftime("%Y-%m-%d").to_numpy()
+    games = ["Magic: The Gathering", "Pokémon", "One Piece"]
+    frames, truth = [], []
+    for c in range(n_cards):
+        active = rng.uniform(0.08, 0.95)                      # share of days the market price changes
+        steps = rng.normal(0, 0.018, days) * (rng.random(days) < active)
+        level = float(np.clip(rng.lognormal(3.0, 1.0), 5, 2500))
+        low_ratio = np.clip(rng.uniform(0.65, 0.95) + rng.normal(0, 0.02, days), 0.4, 1.0)
+        mid_ratio = rng.uniform(1.02, 1.35)
+        kind, day = "none", None
+        u = rng.random()
+        if u < 0.10:
+            kind, day = "real_move", int(rng.integers(55, days - 25))
+            steps[day:day + 3] += rng.uniform(0.45, 0.9) / 3
+        elif u < 0.20:
+            kind, day = "ask_spike", int(rng.integers(55, days - 25))
+        elif u < 0.28:
+            kind, day = "pump_dump", int(rng.integers(55, days - 30))
+            up = rng.uniform(0.6, 1.1)
+            steps[day:day + 4] += up / 4
+            steps[day + 8:day + 20] -= up * rng.uniform(0.7, 0.95) / 12
+        market = level * np.exp(np.cumsum(steps))
+        low = market * low_ratio
+        mid = market * mid_ratio
+        if kind == "ask_spike":
+            n = int(rng.integers(8, 18))
+            low[day:day + n] = market[day:day + n] * rng.uniform(1.6, 2.2)
+            mid[day:day + n] = market[day:day + n] * rng.uniform(1.9, 2.6)
+        if kind == "pump_dump":
+            mid[day:day + 10] = market[day:day + 10] * rng.uniform(1.5, 1.9)
+        sealed = c % 6 == 0
+        frames.append(pd.DataFrame({
+            "card_id": f"px{c:04d}", "date": dates, "price": market.round(2), "low_price": low.round(2), "mid_price": mid.round(2),
+            "name": f"Sample Set {c % 30:02d} Booster Box" if sealed else f"Sample Card {c:04d}", "game": games[c % 3],
+            "set_code": f"SS{c % 30:02d}", "rarity": "Sealed" if sealed else "Rare", "subject": "" if sealed else f"Sample Card {c:04d}",
+            "variant": "Sealed" if sealed else "Normal", "product_type": "box" if sealed else "single"}))
+        truth.append((f"px{c:04d}", kind, None if day is None else dates[day], day))
+    return pd.concat(frames, ignore_index=True), pd.DataFrame(truth, columns=["card_id", "kind", "date", "day"])

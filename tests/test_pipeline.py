@@ -966,3 +966,35 @@ def test_tcgcsv_import_brings_real_names_pictures_links_and_history(tmp_path):
     assert image_for(row)["source"] == "tcgplayer-cdn.tcgplayer.com"
     ln = {l["kind"]: l for l in links_for(row)}
     assert ln["listing"]["exact"] and ln["listing"]["url"].endswith("/product/1/x") and "Monkey.D.Luffy" in ln["official"]["url"]
+
+
+def test_price_only_model_on_known_events():
+    """Prices only, with planted events: bought-out listings and unwinding pumps get flagged, real moves and quiet cards do not."""
+    import numpy as np
+    from cardwatch.ingest import from_price_history
+    from cardwatch.score import score_cards
+    from cardwatch.signals import evaluate
+    from cardwatch.simulate import simulate_price_only
+    hist, truth = simulate_price_only(300, 120, seed=11)
+    res = run(from_price_history(hist))
+    sp = res["spikes"].merge(truth[["card_id", "kind", "day"]], on="card_id")
+    sp = sp[(sp.day_index - sp.day).between(-2, 25)]
+    by = sp.groupby("kind").label.agg(lambda s: (s == "manufactured").mean())
+    assert by["ask_spike"] >= 0.9 and by["real_move"] <= 0.1
+    dates = np.array(sorted(res["daily"].date.unique()), dtype=object)
+    daily_by = {cid: g.reset_index(drop=True) for cid, g in res["daily"].groupby("card_id", sort=False)}
+    cal = pd.DataFrame(columns=["card_id", "date", "kind", "probability", "note"])
+    rows = []
+    for off in (5, 16):
+        for i in sorted(set((truth.day.dropna() + off).astype(int))):
+            sc = score_cards(daily_by, res["spikes"], cal, dates, res["sales_marked"], res["cards"], asof_i=i)
+            sig = evaluate(sc, res["spikes"], res["alerts"], res["cards"], dates, asof_i=i).set_index("card_id")
+            rows += [(off, t.kind, sig.at[t.card_id, "pump_score"]) for t in truth[(truth.day + off) == i].itertuples()]
+            rows += [(off, "none", sig.at[t.card_id, "pump_score"]) for t in truth[truth.kind == "none"].head(40).itertuples()]
+    p = pd.DataFrame(rows, columns=["after", "kind", "pump"])
+    flagged = p.assign(f=p.pump >= 35).groupby(["kind", "after"]).f.mean()
+    assert flagged["ask_spike", 5] >= 0.9                     # cheapest copies bought out: caught within days
+    assert flagged["pump_dump", 16] >= 0.8                    # a pump that is unwinding: caught once it gives back
+    assert flagged["real_move", 5] <= 0.2 and flagged["real_move", 16] <= 0.1
+    assert flagged["none", 5] <= 0.02 and flagged["none", 16] <= 0.02
+    test_price_only_model_on_known_events.table = flagged

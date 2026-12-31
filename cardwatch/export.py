@@ -54,7 +54,8 @@ def export_snapshot(db_path, out_dir, sample_holdings=25, seed=1):
                "history": {"date": [r["date"] for r in h], "clean": [_round(r["clean_price"]) for r in h],
                            "shown": [_round(r["market"] if price_only else r["naive_price"]) for r in h],
                            "ask": [_round(r["low_ask"]) for r in h]},
-               "holdouts": [{k: r[k] for k in ("date", "price", "qty", "held_reason")} for r in held]}
+               "holdouts": [{k: r[k] for k in ("date", "price", "qty", "held_reason")} for r in held],
+               "score_history": [{"asof": r["asof"], "overall": r["overall"]} for r in get(f"/cards/{cid}/score-history")]}
         text = json.dumps(one, separators=(",", ":"))
         private = private or any(f'"{k}"' in text for k in PRIVATE)
         (out / "a" / f"{cid}.json").write_text(text)

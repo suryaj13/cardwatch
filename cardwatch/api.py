@@ -128,7 +128,8 @@ def create_app(db_path):
         try:
             card = store.load_meta(c, "scorecard") or {}
             return {"ok": store.has(c, "scores"), "scorecard_asof": card.get("asof"), "price_only": bool(card.get("price_only")),
-                    "simulated": bool(card.get("vs_ground_truth")), "source": store.load_meta(c, "data_source")}
+                    "simulated": bool(card.get("vs_ground_truth")) or bool((store.load_meta(c, "data_source") or {}).get("simulated")),
+                    "source": store.load_meta(c, "data_source")}
         finally:
             c.close()
 

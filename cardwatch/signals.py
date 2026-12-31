@@ -30,7 +30,7 @@ from .games import PROFILES
 from .score import normalize_cards
 
 PUMPED, FROTHY = 60, 35
-SPIKE_DAYS, ALERT_DAYS, BREAKOUT_DAYS = 21, 14, 10
+SPIKE_DAYS, ALERT_DAYS, BREAKOUT_DAYS = 30, 14, 10
 MIN_PRICE, MAX_EVENT_RISK, MIN_QUALITY, MAX_DAYS_TO_SELL = 2.0, 0.15, 55.0, 90.0
 SETUPS = {
     "play_before_price": "use is rising while the price is still flat",
@@ -75,12 +75,18 @@ def pump_score(r, m, prof, spike=None, alerts=None):
     elif gap >= 0.15:
         add(12, f"quoted {gap:.0%} above its typical price over two weeks" if m.get("price_only")
             else f"displayed price is {gap:.0%} above what independent sales support")
-    if m.get("price_only") and runup is not None and not repricing:
-        moved, mid = m.get("price_moved_days_30d"), m.get("typical_listing_vs_fair")
-        if runup >= 0.4 and moved is not None and moved <= 5:
+    if m.get("price_only"):
+        # With prices only, "organic" just means the market price moved too, which a short pump also does.
+        # So these signs are not switched off by that label.
+        moved, mid, off = m.get("price_moved_days_30d"), m.get("typical_listing_vs_fair"), m.get("off_30d_high")
+        if runup is not None and runup >= 0.4 and moved is not None and moved <= 5:
             add(15, f"up {runup:.0%} in 30 days while the market price moved on only {moved} days")
-        if runup >= 0.25 and mid is not None and mid >= 0.5:
+        if spike is not None and mid is not None and mid >= 0.4:
+            add(35, f"since it spiked on {spike['date']}, the typical listing asks {mid:.0%} more than it has been selling for")
+        elif runup is not None and runup >= 0.25 and mid is not None and mid >= 0.5:
             add(12, f"after a {runup:.0%} run-up, the typical listing asks {mid:.0%} more than it has been selling for")
+        if spike is not None and off is not None and off >= 0.2:
+            add(60 if off >= 0.4 else 40, f"already down {off:.0%} from its high since it spiked on {spike['date']}")
     if alerts:
         add(15, f"{alerts['sales']} suspicious sale(s) in two weeks, up to {alerts['times']:.1f}x the clean price")
     if (m.get("pair_repeat_share") or 0) >= 0.15:

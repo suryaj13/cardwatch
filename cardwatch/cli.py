@@ -195,6 +195,7 @@ def main(argv=None):
         p.add_argument("--db", default="market.db"); p.add_argument("--cards", type=int, default=200)
         p.add_argument("--days", type=int, default=150); p.add_argument("--seed", type=int, default=7)
         p.add_argument("--games", default="one_piece,magic,pokemon,sports")
+        p.add_argument("--price-only", action="store_true", help="a market with prices only, shaped like the real TCGplayer data")
     p = sub.add_parser("ingest"); p.add_argument("dir"); p.add_argument("--db", default="market.db")
     p = sub.add_parser("run"); p.add_argument("--db", default="market.db"); p.add_argument("--json", action="store_true")
     p = sub.add_parser("serve"); p.add_argument("--db", default="market.db")
@@ -231,7 +232,17 @@ def main(argv=None):
     a = ap.parse_args(argv)
 
     if a.cmd in ("demo", "simulate"):
-        _write(a.db, simulate(a.cards, a.days, a.seed, games=tuple(a.games.split(","))))
+        if a.price_only:
+            from .ingest import from_price_history
+            from .simulate import simulate_price_only
+            hist, truth = simulate_price_only(a.cards, min(a.days, 120), a.seed)
+            _write(a.db, from_price_history(hist))
+            con = store.connect(a.db)
+            store.save_meta(con, "data_source", {"name": "built-in simulator, prices only", "url": "https://github.com/suryaj13/cardwatch",
+                                                 "updated": "made up", "simulated": True})
+            con.close()
+        else:
+            _write(a.db, simulate(a.cards, a.days, a.seed, games=tuple(a.games.split(","))))
         print(f"wrote synthetic market to {a.db}")
         if a.cmd == "demo":
             _summary(run_db(a.db))

@@ -165,10 +165,10 @@ const assetFile = {};
 async function api(path, opts) {
   if (S.snap) {
     if (path in S.snap) return S.snap[path];
-    const m = path.match(/^\/cards\/([^/?]+)(\/history|\/holdouts)?$/);
+    const m = path.match(/^\/cards\/([^/?]+)(\/history|\/holdouts|\/score-history)?$/);
     if (m) {                                    // saved copy: one small file per asset, fetched when it is opened
       const one = await (assetFile[m[1]] ??= fetch(`a/${encodeURIComponent(m[1])}.json`).then(r => r.ok ? r.json() : Promise.reject(new Error("That asset is not in this saved copy."))));
-      return m[2] === "/history" ? one.history : m[2] === "/holdouts" ? one.holdouts : one;
+      return m[2] === "/history" ? one.history : m[2] === "/holdouts" ? one.holdouts : m[2] === "/score-history" ? one.score_history || [] : one;
     }
     throw new Error("This page is a saved snapshot, so that needs the running app.");
   }
@@ -196,7 +196,7 @@ async function boot() {
     S.cards = rows; rows.forEach(c => S.byId[c.card_id] = c);
     [S.games, S.scorecard, S.method] = await Promise.all([soft("/games"), soft("/scorecard"), soft("/methodology")]);
     ((await soft("/pump?min_score=0&limit=20000")) || []).forEach(g => S.sig[g.card_id] = g);
-    S.simulated = !!(S.scorecard && S.scorecard.vs_ground_truth);
+    S.simulated = !!(S.health.simulated || (S.scorecard && S.scorecard.vs_ground_truth));
     S.po = !!S.health.price_only;
   } catch (e) {
     $("#main").innerHTML = `<div class="empty"><h3>No market loaded yet</h3><p>${esc(e.message)}</p>
@@ -304,6 +304,7 @@ async function vScreen(el) {
       && (!f.pump || S.sig[c.card_id]?.pump_label === f.pump) && (f.min === "" || c.clean_price >= +f.min) && (f.max === "" || c.clean_price <= +f.max)
       && (!f.set || c.set_code === f.set) && (!f.rarity || c.rarity === f.rarity) && (!f.watch || watch.has(c.card_id)));
     rows.sort((a, b) => { const x = col[2](a), y = col[2](b); return (!has(x) ? 1 : !has(y) ? -1 : typeof x === "string" ? x.localeCompare(y) * -f.dir : (x - y)) * f.dir; });
+    S.lastRows = rows;
     const out = $("#screen-out");
     if (!rows.length) { out.innerHTML = `<div class="empty">No assets match these filters. Widen the price range or clear the filters.</div>`; return; }
     out.innerHTML = `<div class="tablewrap"><table><thead><tr>${COLS.map(c => `<th class="${c[3] ? "num" : ""}" ${c[0] === f.sort ? `aria-sort="${f.dir < 0 ? "descending" : "ascending"}"` : ""}><button type="button" data-sort="${c[0]}">${c[1]}${c[0] === f.sort ? (f.dir < 0 ? " ▾" : " ▴") : ""}</button></th>`).join("")}${hasLinks() ? "<th>Check it yourself</th>" : ""}</tr></thead>
@@ -311,7 +312,17 @@ async function vScreen(el) {
       <td><span class="assetrow">${star(c.card_id)}${assetBtn(c.card_id, c.name, tagline(c))}</span></td><td>${slab(c.grade)}</td><td class="num">${c.overall.toFixed(0)}</td>
       <td class="num">${usd(c.clean_price)}</td><td class="num ${c._gap > .1 ? "bad" : ""}">${pct(c._gap, 0, true)}</td><td>${pump(S.sig[c.card_id])}</td>
       ${COLS.slice(6).map(k => `<td class="num">${k[4](c)}</td>`).join("")}${hasLinks() ? `<td>${links(c.card_id, "stack")}</td>` : ""}</tr>`).join("")}</tbody></table></div>
-    <div class="more"><span>Showing ${Math.min(f.shown, rows.length)} of ${rows.length}</span>${rows.length > f.shown ? `<button class="btn quiet" id="showmore">Show 60 more</button>` : ""}</div>`;
+    <div class="more"><span>Showing ${Math.min(f.shown, rows.length)} of ${rows.length} <button class="btn quiet" id="csv" style="margin-left:10px;padding:4px 10px">Download these ${rows.length} as CSV</button></span>${rows.length > f.shown ? `<button class="btn quiet" id="showmore">Show 60 more</button>` : ""}</div>`;
+  };
+  const downloadCsv = () => {
+    const q = v => { const t = v === null || v === undefined ? "" : String(v); return /[",\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
+    const head = ["id", "name", "game", "set", "rarity", "type", "grade", "score", "fair_price", "change_30d", "pump_score", "pump_label", "listing"];
+    const lines = [head.join(",")].concat(S.lastRows.map(c => [c.card_id, c.name, c.game, c.set_code, c.rarity, c.product_type, c.grade, c.overall, c.clean_price,
+      has(c.metrics?.return_30d) ? Math.expm1(c.metrics.return_30d).toFixed(4) : "", S.sig[c.card_id]?.pump_score ?? "", S.sig[c.card_id]?.pump_label ?? "",
+      (c.links || []).find(l => l.kind === "listing")?.url || ""].map(q).join(",")));
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([lines.join("\n")], {type: "text/csv"})); a.download = `cardwatch-${S.cards[0]?.asof || "export"}.csv`;
+    document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   };
   const set = (k, v) => { f[k] = v; f.shown = 60; draw(); };
   $("#f-set").onchange = e => set("set", e.target.value);
@@ -329,6 +340,7 @@ async function vScreen(el) {
     const s = e.target.closest("[data-sort]");
     if (s) { if (f.sort === s.dataset.sort) f.dir = -f.dir; else { f.sort = s.dataset.sort; f.dir = s.dataset.sort === "name" ? 1 : -1; } draw(); }
     if (e.target.id === "showmore") { f.shown += 60; draw(); }
+    if (e.target.id === "csv") downloadCsv();
   };
   draw();
 }
@@ -721,7 +733,7 @@ async function openAsset(id) {
   if (location.hash !== "#asset-" + linkId(id)) history.replaceState(null, "", "#asset-" + linkId(id));
   if (!sheet.open) sheet.showModal();
   sheet.scrollTop = 0;
-  const [d, hist, held] = await Promise.all([once("d" + id, () => soft(`/cards/${id}`)), once("h" + id, () => soft(`/cards/${id}/history`)), once("o" + id, () => soft(`/cards/${id}/holdouts`))]);
+  const [d, hist, held, sh] = await Promise.all([once("d" + id, () => soft(`/cards/${id}`)), once("h" + id, () => soft(`/cards/${id}/history`)), once("o" + id, () => soft(`/cards/${id}/holdouts`)), once("s" + id, () => soft(`/cards/${id}/score-history`))]);
   const full = {...c, ...(d?.score || {})};
   const g = d?.signals || S.sig[id], m = full.metrics || {}, cs = full.case || {for: [], against: []}, sealed = c.product_type !== "single";
   const comp = S.method?.components || {};
@@ -742,7 +754,7 @@ async function openAsset(id) {
   <h2>Would the model buy it today?</h2><div class="buybox">${g ? `<strong class="${g.would_buy ? "good" : ""}">${g.would_buy ? "Yes" : g.passes_filters ? "Not yet: it passes the filters but shows no setup" : "No"}</strong>
     ${Object.keys(g.setups).length ? `<ul>${Object.entries(g.setups).map(([k, w]) => `<li><strong>${esc(words(k))}</strong>: ${esc(w)}</li>`).join("")}</ul>` : ""}
     ${g.blockers.length ? `<ul>${g.blockers.map(b => `<li>${esc(b)}</li>`).join("")}</ul>` : ""}` : `<span class="muted">No signal yet.</span>`}</div>
-  <h2>Score breakdown</h2><div>${SUBS.map(([k, t]) => `<details class="sub-score"><summary><div class="barrow"><span><strong>${t}</strong></span>${bar(c[k])}<span class="num">${has(c[k]) ? c[k].toFixed(0) : ""}</span></div></summary>
+  <h2>Score breakdown</h2>${spark(sh)}<div>${SUBS.map(([k, t]) => `<details class="sub-score"><summary><div class="barrow"><span><strong>${t}</strong></span>${bar(c[k])}<span class="num">${has(c[k]) ? c[k].toFixed(0) : ""}</span></div></summary>
     <div class="parts">${Object.entries(full.components?.[k] || {}).map(([p, v]) => `<div class="barrow" title="${esc((comp[k] || []).find(x => x.key === p)?.description || "")}"><span>${esc(words(p))}</span>${has(v) ? bar(v * 100) : `<span class="muted">no data</span>`}<span class="num">${has(v) ? (v * 100).toFixed(0) : ""}</span></div>`).join("")}</div></details>`).join("")}
     <p class="muted" style="font-size:.85rem">Select a row to see its parts. Event risk on file: ${pct(c.event_risk)}. Confidence in this score: ${pct(c.score_confidence)}.</p></div>
   ${d?.spikes?.length ? `<h2>Past spikes</h2><div class="tablewrap"><table><thead><tr><th>Date</th><th>Read as</th><th class="num">Jump</th><th>Evidence</th></tr></thead><tbody>${d.spikes.map(s => `<tr><td>${esc(s.date)}</td>
@@ -751,6 +763,14 @@ async function openAsset(id) {
   ${held?.length && !S.po ? `<h2>Sales left out of the fair price</h2><div class="tablewrap"><table><thead><tr><th>Date</th><th class="num">Price</th><th class="num">Qty</th><th>Why</th></tr></thead><tbody>${held.slice(0, 15).map(s => `<tr><td>${esc(s.date)}</td><td class="num">${usd(s.price)}</td><td class="num">${n0(s.qty)}</td><td>${esc(s.held_reason)}</td></tr>`).join("")}</tbody></table></div>
     ${held.length > 15 ? `<p class="muted">${held.length - 15} more not shown.</p>` : ""}` : ""}`;
   drawChart($("#chart", box), H, d?.spikes || []);
+}
+function spark(sh) {
+  const v = (sh || []).filter(r => has(r.overall));
+  if (v.length < 3) return "";
+  const W = 220, H = 36, x = i => 2 + (W - 4) * i / (v.length - 1), y = s => H - 3 - (H - 6) * s / 100;
+  const first = v[0].overall, last = v[v.length - 1].overall, d = last - first;
+  return `<p class="muted" style="display:flex;gap:12px;align-items:center;margin:0 0 8px;font-size:.87rem"><svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Score from ${first.toFixed(0)} to ${last.toFixed(0)}"><path d="${v.map((r, i) => (i ? "L" : "M") + x(i).toFixed(1) + " " + y(r.overall).toFixed(1)).join("")}" fill="none" stroke="var(--accent)" stroke-width="2"/><circle cx="${x(v.length - 1)}" cy="${y(last)}" r="3" fill="var(--accent)"/></svg>
+    <span>Score since ${esc(v[0].asof)}: ${first.toFixed(0)} to ${last.toFixed(0)}${Math.abs(d) >= 1 ? ` (<span class="${d > 0 ? "good" : "bad"}">${d > 0 ? "+" : ""}${d.toFixed(0)}</span>)` : ", unchanged"}</span></p>`;
 }
 const cols = h => !h ? null : Array.isArray(h) ? {date: h.map(r => r.date), clean: h.map(r => r.clean_price), shown: h.map(r => S.po ? r.market : r.naive_price), ask: h.map(r => r.low_ask)} : h;
 

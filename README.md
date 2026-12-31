@@ -15,6 +15,11 @@ what the model would buy, callouts, collection grading and the track record, wit
     cardwatch backtest --db market.db            # backtest again on the tuned scores
     cardwatch export-ui docs --db market.db      # rewrite docs/index.html and docs/snapshot.json
 
+In the app: filter by game, asset type (singles, packs, boxes, all sealed), set, rarity, grade, score and price;
+star assets into a watchlist kept in your browser; see the biggest 30-day movers; copy a link straight to one
+asset; download the current list as CSV. Every asset links to the publisher's page and to a listing.
+`cardwatch demo --price-only` builds a made-up market with prices only, shaped like the real data below.
+
 **Real cards.** This pulls real Magic, Pokémon and One Piece singles and sealed product from
 [TCGCSV](https://tcgcsv.com), a free daily mirror of TCGplayer, then scores them and opens the app:
 
@@ -304,4 +309,4 @@ looked like for each score band. A useful score shows smaller swings and fewer s
     cardwatch/pipeline.py   runs all of the above
     cardwatch/api.py        FastAPI read API
     cardwatch/cli.py        command line
-    tests/                  56 tests (test_web_grade.py needs node)
+    tests/                  57 tests (test_web_grade.py needs node)
