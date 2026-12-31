@@ -7,8 +7,8 @@ Pokémon and sports cards with one pipeline and a profile per game. For every ca
 
 **Web app.** `cardwatch serve --db market.db` opens it at http://127.0.0.1:8000: a screener, pushed prices,
 what the model would buy, callouts, collection grading and the track record, with a detail panel per asset.
-`cardwatch export-ui out --db market.db` saves the same app with a frozen copy of the data, to host as static files. The live demo is that export, committed in `docs/` and served by GitHub Pages.
-`market.db` is not committed (`*.db` is ignored). The simulator is seeded, so this rebuilds the demo's database and export exactly:
+`cardwatch export-ui out --db market.db` saves the same app with a frozen copy of the data, to host as static files. The live demo is that export, committed in `docs/` and served by GitHub Pages. The export needs no server for anything on it: it also grades a collection you give it, in the browser, without uploading the file.
+`market.db` is not committed (`*.db` is ignored). The simulator is seeded, so this rebuilds the demo's database and export (on another machine a few component values can differ in their last digit, which is float arithmetic, not the data):
 
     cardwatch demo --cards 160 --db market.db    # simulate and score
     cardwatch iterate --db market.db             # backtest, tune, apply the weights, rescore
@@ -215,6 +215,11 @@ Or through the API: `POST /portfolios` with the CSV as the request body returns 
   asks for anyone's Collectr login. Column names are matched by alias (Product Name, Set, Quantity,
   Average Cost Paid, Grade and common variants), so exports from other apps and plain spreadsheets work too.
   Collectr's exact export columns were not verified; add any missing header to `ALIASES` in `portfolio.py`.
+- **In the saved page it runs in the browser.** An export (`cardwatch export-ui`, the live demo) has no server, so
+  `web/index.html` carries a JavaScript port of `portfolio.py` that grades against the scores in `snapshot.json`.
+  The file never leaves the browser; it is kept in local storage until removed. `tests/test_web_grade.py` runs
+  both versions on the same collections and fails if the reports differ, so change them together. The demo's
+  market is simulated, so a real collection finds no matches there: export from a database of real data to use it.
 - **Matching is by card id, then by name and set.** Rows that don't match are returned with a reason.
   Real use needs a shared id (such as the TCGplayer product id) in both the catalogue and the export.
 - **Portfolio grade** = 75% value-weighted card score + 15% diversification + 10% exit liquidity
@@ -282,4 +287,4 @@ looked like for each score band. A useful score shows smaller swings and fewer s
     cardwatch/pipeline.py   runs all of the above
     cardwatch/api.py        FastAPI read API
     cardwatch/cli.py        command line
-    tests/                  52 tests
+    tests/                  55 tests (test_web_grade.py needs node)

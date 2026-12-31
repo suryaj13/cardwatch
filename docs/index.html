@@ -323,17 +323,229 @@ async function vCallouts(el) {
   };
 }
 
+/* grade:start
+   Collection grading for the saved-snapshot page, where there is no server to send the CSV to. This is a port of
+   cardwatch/portfolio.py that reads the card rows and the "/portfolio-config" entry of snapshot.json.
+   tests/test_web_grade.py runs both on the same collections and fails if they disagree: change them together. */
+const Grade = (() => {
+  const norm = s => String(s ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const num = v => v === null || v === undefined || v !== v ? NaN : +v;
+  // Python's round(): to the nearest, and an exact half goes to the even neighbour (toFixed sends it up).
+  const round = (v, n) => {
+    const a = Math.abs(v), long = a.toFixed(n + 30), cut = long.length - 30;
+    let r = Number(a.toFixed(n));
+    if (long[cut] === "5" && /^0*$/.test(long.slice(cut + 1)) && Math.round(r * 10 ** n) % 2 === 1) r = Number((r - 10 ** -n).toFixed(n));
+    return v < 0 ? -r : r;
+  };
+  const clip = v => Math.min(1, Math.max(0, v));
+  const fix0 = v => round(v, 0).toFixed(0);
+  const pct0 = v => fix0(v * 100) + "%";
+
+  function rows(text) {
+    const out = []; let row = [], cell = "", quoted = false, any = false;
+    const end = () => { if (any || cell !== "") { row.push(cell); out.push(row); } row = []; cell = ""; any = false; };
+    text = text.replace(/^\uFEFF/, "");
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (quoted) {
+        if (ch !== '"') cell += ch;
+        else if (text[i + 1] === '"') { cell += '"'; i++; }
+        else quoted = false;
+      }
+      else if (ch === '"') { quoted = true; any = true; }
+      else if (ch === ",") { row.push(cell); cell = ""; any = true; }
+      else if (ch === "\n" || ch === "\r") { if (ch === "\r" && text[i + 1] === "\n") i++; end(); }
+      else cell += ch;
+    }
+    end();
+    return out;
+  }
+
+  function money(x) {
+    const s = String(x ?? "");
+    if (["", "nan", "None"].includes(s.trim())) return NaN;
+    const t = s.replace(/[^0-9.\-]/g, "");
+    return /^-?(\d+\.?\d*|\.\d+)$/.test(t) ? parseFloat(t) : NaN;
+  }
+
+  function gameKey(name, cfg) {
+    const s = String(name || "").toLowerCase().replace(/é/g, "e").replace(/[^a-z0-9]+/g, " ").trim();
+    if (s in cfg.profiles) return s;
+    if (s.replace(/ /g, "_") in cfg.profiles) return s.replace(/ /g, "_");
+    return cfg.game_aliases[s] ?? "default";
+  }
+
+  function parse(text, cfg) {
+    const all = rows(text);
+    if (!all.length) throw new Error("the file is empty");
+    const head = all[0], heads = {}, used = {}, named = {};
+    head.forEach((c, i) => { heads[norm(c)] = i; });
+    for (const [field, names] of Object.entries(cfg.aliases)) {
+      const a = names.find(n => n in heads);
+      used[field] = a === undefined ? null : heads[a];
+      if (a !== undefined) named[field] = head[heads[a]];
+    }
+    if (used.card_id === null && used.name === null) throw new Error("no card id or name column found; saw columns " + head.join(", "));
+    const holdings = [];
+    all.slice(1).forEach((r, i) => {
+      if (r.length > head.length) throw new Error(`line ${i + 2} has ${r.length} fields but the header has ${head.length}; put quotes around values that contain commas`);
+      const get = f => used[f] === null ? "" : String(r[used[f]] ?? "").trim();
+      const q = get("qty"), n = /^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(q) ? Number(q) : NaN;
+      const h = {row: i + 2, card_id: get("card_id"), name: get("name"), set: get("set"), game: get("game"), condition: get("condition"),
+                 qty: used.qty === null || n !== n ? 1 : n, cost: used.cost === null ? NaN : money(r[used.cost])};
+      if (h.qty > 0 && (h.card_id !== "" || h.name !== "")) holdings.push(h);
+    });
+    return {holdings, used: named};
+  }
+
+  function match(holdings, cards, cfg) {
+    const ids = new Set(cards.map(c => c.card_id)), byName = new Map(), got = new Map(), miss = [];
+    for (const c of cards) { const k = norm(c.name); if (!byName.has(k)) byName.set(k, []); byName.get(k).push(c); }
+    for (const h of holdings) {
+      let cid = ids.has(h.card_id) ? h.card_id : null, reason = "";
+      if (cid === null) {
+        let cands = h.name ? byName.get(norm(h.name)) || [] : [];
+        if (cands.length > 1 && h.game && gameKey(h.game, cfg) !== "default") {
+          const k = gameKey(h.game, cfg), f = cands.filter(c => c.game_key === k);
+          if (f.length) cands = f;
+        }
+        if (cands.length > 1 && h.set) {
+          const s = norm(h.set), words = s.split(" ").concat([s]), f = cands.filter(c => norm(c.set_code) && words.includes(norm(c.set_code)));
+          if (f.length) cands = f;
+        }
+        if (cands.length === 1) cid = cands[0].card_id;
+        else reason = cands.length ? "several cards share this name; add the set or an id" : "card not in our catalogue";
+      }
+      if (!cid) { miss.push({row: h.row, name: h.name || h.card_id, set: h.set, reason}); continue; }
+      const m = got.get(cid) || got.set(cid, {card_id: cid, qty: 0, cost_total: NaN, conditions: new Set()}).get(cid);
+      m.qty += h.qty;
+      if (h.cost === h.cost) m.cost_total = (m.cost_total === m.cost_total ? m.cost_total : 0) + h.cost * h.qty;
+      if (h.condition) m.conditions.add(h.condition);
+    }
+    return {matched: [...got.values()].map(m => ({card_id: m.card_id, qty: m.qty, cost_total: m.cost_total, condition: [...m.conditions].sort().join(", ")})), miss};
+  }
+
+  function grade(matched, cards, cfg, unmatched) {
+    if (!matched.length) return {holdings: [], unmatched, note: "no holdings matched our catalogue"};
+    const byId = new Map(cards.map(c => [c.card_id, c]));
+    const d = matched.map(m => {
+      const c = byId.get(m.card_id), clean = num(c.clean_price), naive = num(c.naive_price), metrics = c.metrics || {}, rate = (metrics.orders_30d || 0) / 30;
+      return {...m, c, metrics, why: c.case || {for: [], against: []}, overall: num(c.overall), event_risk: num(c.event_risk),
+              value: m.qty * (clean === clean ? clean : 0), naive_value: m.qty * (naive === naive ? naive : clean === clean ? clean : 0),
+              exit_days: rate > 0 ? m.qty / rate : Infinity, spikes: metrics.manufactured_spikes || 0,
+              game_key: c.game_key || "default", set_code: c.set_code || "", subject: c.subject || "",
+              game: (cfg.profiles[c.game_key] || cfg.profiles.default).label};
+    });
+    const sum = (list, f) => list.reduce((a, x) => a + f(x), 0);
+    const total = sum(d, x => x.value);
+    if (!(total > 0)) return {holdings: [], unmatched, note: "matched cards have no price yet"};
+    d.forEach(x => { x.weight = x.value / total; });
+    const wavg = f => { const ok = d.filter(x => f(x) === f(x)); return ok.length ? sum(ok, x => f(x) * x.weight) / sum(ok, x => x.weight) : null; };
+    const shares = (list, key) => {
+      const m = new Map();
+      for (const x of list) { const k = key(x); if (k !== null && k !== undefined) m.set(k, (m.get(k) || 0) + x.weight); }
+      return [...m.entries()].sort((a, b) => b[1] - a[1]);
+    };
+    const cardScore = wavg(x => x.overall);
+    if (cardScore === null) return {holdings: [], unmatched, note: "matched cards have no score yet"};
+    const hhi = sum(d, x => x.weight ** 2), nEff = 1 / hhi;
+    const bySet = shares(d, x => x.game_key + ":" + x.set_code), byGame = shares(d, x => x.game);
+    const subj = shares(d.filter(x => x.subject !== ""), x => x.game_key + "\u0000" + x.subject);
+    const setHhi = sum(bySet, s => s[1] ** 2);
+    const diversification = 100 * clip(0.6 * (1 - (hhi - 0.05) / 0.45) + 0.4 * (1 - (setHhi - 0.15) / 0.6));
+    const exitW = sum(d, x => Math.min(x.exit_days, 365) * x.weight);
+    const exitScore = 100 * clip(1 - Math.log(Math.max(exitW, 1)) / Math.log(180));
+    const score = cfg.blend.cards * cardScore + cfg.blend.diversification * diversification + cfg.blend.exit * exitScore;
+    const [, letter, word] = cfg.grades.find(g => score >= g[0]);
+    const event = sum(d.filter(x => x.event_risk > 0), x => x.weight);
+    const fragile = sum(d.filter(x => x.overall < 50 || x.spikes > 0), x => x.weight);
+    const slow = sum(d.filter(x => x.exit_days > 60), x => x.weight);
+    const overstated = sum(d, x => Math.max(x.naive_value - x.value, 0));
+    const known = d.filter(x => x.cost_total === x.cost_total);
+    const cost = known.length ? sum(known, x => x.cost_total) : null;
+    const gain = cost ? sum(known, x => x.value) - cost : null;
+    const top = d.reduce((a, x) => x.weight > a.weight ? x : a);
+
+    const strengths = [], risks = [];
+    if (cardScore >= 70) strengths.push(`the cards you hold score ${fix0(cardScore)} on average, weighted by value`);
+    if (nEff >= 8) strengths.push(`value is spread out: it behaves like ${fix0(nEff)} equal positions`);
+    if (exitW <= 21) strengths.push(`liquid: the market absorbs your copies in about ${fix0(exitW)} days on average`);
+    if (event === 0) strengths.push("no holding has a reprint, ban or rotation risk recorded for the next 90 days");
+    if (fragile <= 0.05) strengths.push("almost none of the value sits in fragile or manipulated cards");
+    if (top.weight >= 0.25) risks.push(`${pct0(top.weight)} of the value is one card: ${top.c.name}`);
+    if (bySet[0][1] >= 0.5 && bySet.length > 1) risks.push(`${pct0(bySet[0][1])} of the value is in one set (${bySet[0][0].slice(bySet[0][0].indexOf(":") + 1)})`);
+    if (subj.length && subj[0][1] >= 0.35 && subj[0][1] > top.weight + 0.05) {
+      const [gk, who] = subj[0][0].split("\u0000");
+      risks.push(`${pct0(subj[0][1])} of the value rides on one ${cfg.profiles[gk].subject_noun}: ${who}`);
+    }
+    if (byGame.length > 1 && byGame[0][1] < 0.7) strengths.push(`spread across ${byGame.length} games, the largest at ${pct0(byGame[0][1])}`);
+    if (event >= 0.1) risks.push(`${pct0(event)} of the value faces a reprint, ban or rotation risk within 90 days`);
+    if (fragile >= 0.15) risks.push(`${pct0(fragile)} of the value is in cards graded D or F, or with a manufactured spike on record`);
+    if (slow >= 0.2) risks.push(`${pct0(slow)} of the value would take over 60 days to sell at the market's pace`);
+    if (overstated >= 0.05 * total) risks.push(`the usual market price overstates this collection by $${Number(fix0(overstated)).toLocaleString("en-US")} against the clean price`);
+    if (cardScore < 55) risks.push(`the cards you hold score only ${fix0(cardScore)} on average, weighted by value`);
+
+    const table = list => Object.fromEntries(list.map(([k, v]) => [k, round(v, 3)]));
+    const drag = x => x.weight * (100 - (x.overall === x.overall ? x.overall : 50));
+    const holdings = [...d].sort((a, b) => b.value - a.value).map(x => ({
+      card_id: x.card_id, name: x.c.name, game: x.game, set_code: x.set_code, subject: x.subject || null, variant: x.c.variant || null,
+      product_type: x.c.product_type, rip_value_each: x.metrics.rip_value ?? null, qty: x.qty, condition_note: x.condition || null,
+      clean_price: x.c.clean_price, value: round(x.value, 2), weight: round(x.weight, 4),
+      cost: x.cost_total === x.cost_total ? round(x.cost_total, 2) : null, gain: x.cost_total === x.cost_total ? round(x.value - x.cost_total, 2) : null,
+      grade: x.c.grade, overall: x.c.overall, ...Object.fromEntries(cfg.sub_scores.map(k => [k, x.c[k]])),
+      event_risk: x.c.event_risk, verdict: x.c.verdict, exit_days: Number.isFinite(x.exit_days) ? round(x.exit_days, 1) : null,
+      reasons_for: x.why.for.slice(0, 3), risks: x.why.against.slice(0, 3)}));
+    return {
+      grade: letter, meaning: word, score: round(score, 1),
+      parts: {card_quality: round(cardScore, 1), diversification: round(diversification, 1), exit_liquidity: round(exitScore, 1), blend: cfg.blend},
+      sub_scores: Object.fromEntries(cfg.sub_scores.map(k => { const v = wavg(x => num(x.c[k])); return [k, v === null ? null : round(v, 1)]; })),
+      value: round(total, 2), naive_value: round(sum(d, x => x.naive_value), 2), overstated_by: round(overstated, 2),
+      cost: cost === null ? null : round(cost, 2), gain: gain === null ? null : round(gain, 2),
+      cards: d.length, copies: sum(d, x => x.qty), effective_positions: round(nEff, 1),
+      exposure: {event_risk: round(event, 3), fragile_or_manipulated: round(fragile, 3), slow_to_sell: round(slow, 3),
+                 largest_card: round(top.weight, 3), largest_set: round(bySet[0][1], 3)},
+      avg_exit_days: round(exitW, 1),
+      by_grade: table(shares(d, x => x.c.grade).sort((a, b) => a[0] < b[0] ? -1 : 1)),
+      by_set: table(bySet), by_game: table(byGame), by_product_type: table(shares(d, x => x.c.product_type)),
+      by_subject: table(subj.slice(0, 10).map(([k, v]) => [k.split("\u0000")[1], v])),
+      strengths, risks,
+      biggest_drags: [...d].sort((a, b) => drag(b) - drag(a)).slice(0, 5)
+        .filter(x => x.overall === x.overall && x.overall < 65)
+        .map(x => ({card_id: x.card_id, name: x.c.name, weight: round(x.weight, 3), grade: x.c.grade, why: (x.why.against.length ? x.why.against : [x.c.verdict])[0]})),
+      holdings, unmatched,
+      note: "Cards are priced as ungraded copies; condition and grade are shown but not priced. Not financial advice.",
+    };
+  }
+
+  function csv(text, cards, cfg) {
+    const {holdings, used} = parse(text, cfg), {matched, miss} = match(holdings, cards, cfg);
+    const rep = grade(matched, cards, cfg, miss);
+    rep.import = {rows_read: holdings.length, rows_matched: holdings.length - miss.length, rows_unmatched: miss.length, columns_used: used};
+    return rep;
+  }
+  return {csv};
+})();
+if (typeof module !== "undefined") module.exports = Grade;
+/* grade:end */
+
 /* ---------- collection ---------- */
 async function vCollection(el) {
   let pid = null; try { pid = localStorage.getItem("cardwatch.portfolio"); } catch (e) {}
-  let rep = S.snap ? await soft("/portfolios/sample") : pid ? await soft(`/portfolios/${pid}`) : null;
+  const cfg = S.snap && S.snap["/portfolio-config"];   // with it, the saved page grades a collection itself
+  let rep = null, mine = false;
+  if (cfg) try { const saved = localStorage.getItem("cardwatch.collection.csv"); if (saved) { rep = Grade.csv(saved, S.cards, cfg); mine = rep.holdings.length > 0; } } catch (e) {}
+  if (!mine) rep = S.snap ? await soft("/portfolios/sample") : pid ? await soft(`/portfolios/${pid}`) : null;
+  const sample = () => "Product Name,Set,Game,Quantity,Average Cost Paid\n" + S.cards.filter((c, i) => i % 9 === 4).slice(0, 14)
+    .map((c, i) => [c.name, c.set_code, c.game, 1 + i % 4, (c.clean_price * (0.7 + (i % 5) / 10)).toFixed(2)].map(v => /[",\n]/.test(v) ? `"${String(v).replace(/"/g, '""')}"` : v).join(",")).join("\n");
   const share = (o, label) => `<div><h3>${label}</h3>${Object.entries(o || {}).slice(0, 6).map(([k, v]) => `<div class="barrow"><span>${esc(TYPE[k] || k)}</span>${bar(v * 100)}<span class="num">${pct(v)}</span></div>`).join("")}</div>`;
   const draw = msg => {
     el.innerHTML = `<h1>My collection</h1><p class="lede">Grade what you hold the same way single assets are graded, weighted by value. Export a CSV from Collectr or any tracker with a name, set and quantity column.</p>` +
-      (S.snap ? `<div class="notice">This saved snapshot shows a sample collection. Grading your own needs the running app: <code>cardwatch serve --db market.db</code></div>` :
+      (S.snap && !cfg ? `<div class="notice">This saved snapshot shows a sample collection. Grading your own needs the running app: <code>cardwatch serve --db market.db</code></div>` :
+      (cfg ? `<div class="notice">Your file is graded here in the browser against the scores saved in this page. It is not uploaded anywhere, and it is kept in this browser until you remove it.${S.simulated ? " These scores are a simulated market, so cards from a real collection will not be found in it: use the sample to see how it works." : ""}</div>` : "") +
       `<form class="buybox" id="up" style="margin-bottom:18px"><label class="field">Choose the exported CSV<input type="file" id="c-file" accept=".csv,text/csv"></label>
        <label class="field" style="margin-top:10px">or paste its contents<textarea id="c-text" placeholder="Product Name,Set,Quantity,Average Cost Paid"></textarea></label>
-       <div style="margin-top:10px;display:flex;gap:10px;align-items:center"><button class="btn" id="c-go">Grade collection</button>${rep ? `<button type="button" class="btn quiet" id="c-del">Remove saved collection</button>` : ""}<span class="bad" role="alert">${esc(msg || "")}</span></div></form>`) +
+       <div style="margin-top:10px;display:flex;gap:10px;align-items:center"><button class="btn" id="c-go">Grade collection</button>${cfg ? `<button type="button" class="btn quiet" id="c-sample">Fill in a sample</button>` : ""}${(cfg ? mine : rep) ? `<button type="button" class="btn quiet" id="c-del">Remove saved collection</button>` : ""}<span class="bad" role="alert">${esc(msg || "")}</span></div></form>`) +
+      (cfg && rep ? `<p class="muted" style="margin-bottom:10px">${mine ? "Showing your collection." : "Showing a sample collection until you add your own."}</p>` : "") +
       (rep ? `<div class="hero">${slab(rep.grade, true)}<div><h2 style="margin:0">${esc(rep.meaning)}, ${rep.score.toFixed(0)} out of 100</h2>
         <div class="muted">${rep.cards} assets, ${n0(rep.copies)} copies, behaves like ${rep.effective_positions.toFixed(0)} equal positions</div></div></div>
       <dl class="kv"><div><dt>Fair value</dt><dd>${usd(rep.value)}</dd></div><div><dt>Value at shown prices</dt><dd>${usd(rep.naive_value)}</dd></div>
@@ -347,19 +559,32 @@ async function vCollection(el) {
         <td class="num ${h.gain >= 0 ? "good" : "bad"}">${has(h.gain) ? usd(h.gain) : "–"}</td><td>${esc(h.risks[0] || "")}</td></tr>`).join("")}</tbody></table></div>
       ${rep.unmatched.length ? `<p class="muted" style="margin-top:10px">Not matched to a known asset: ${rep.unmatched.slice(0, 12).map(u => esc(u.name || u)).join(", ")}</p>` : ""}<p class="muted">${esc(rep.note || "")}</p>`
       : S.snap ? "" : `<div class="empty">No collection graded yet. Add a CSV above.</div>`);
-    if (S.snap) return;
+    if (S.snap && !cfg) return;
+    const empty = r => `${r.note || "Nothing could be graded"}. ${r.unmatched.length ? "Not matched: " + r.unmatched.slice(0, 8).map(u => `${u.name} (${u.reason})`).join("; ") + "." : ""}`;
+    if ($("#c-sample")) $("#c-sample").onclick = () => { $("#c-text").value = sample(); $("#c-text").focus(); };
     $("#up").onsubmit = async e => {
       e.preventDefault();
       const file = $("#c-file").files[0], text = file ? await file.text() : $("#c-text").value;
       if (!text.trim()) return draw("Choose a CSV file or paste its contents first.");
+      if (cfg) {
+        let next;
+        try { next = Grade.csv(text, S.cards, cfg); } catch (err) { return draw("Could not read that CSV: " + err.message); }
+        if (!next.holdings.length) return draw(empty(next));
+        rep = next; mine = true;
+        try { localStorage.setItem("cardwatch.collection.csv", text); } catch (err) {}
+        return draw();
+      }
       $("#c-go").disabled = true; $("#c-go").textContent = "Grading…";
       try {
-        rep = await api(pid ? `/portfolios/${pid}` : "/portfolios", {method: pid ? "PUT" : "POST", body: text});
-        pid = rep.portfolio_id; try { localStorage.setItem("cardwatch.portfolio", pid); } catch (err) {}
-        draw();
+        const next = await api(pid ? `/portfolios/${pid}` : "/portfolios", {method: pid ? "PUT" : "POST", body: text});
+        pid = next.portfolio_id; try { localStorage.setItem("cardwatch.portfolio", pid); } catch (err) {}
+        if (!next.holdings.length) return draw(empty(next));
+        rep = next; draw();
       } catch (err) { draw(err.message); }
     };
-    if ($("#c-del")) $("#c-del").onclick = async () => { try { await fetch(`/portfolios/${pid}`, {method: "DELETE"}); localStorage.removeItem("cardwatch.portfolio"); } catch (e) {} pid = null; rep = null; draw(); };
+    if ($("#c-del")) $("#c-del").onclick = async () => {
+      if (cfg) { try { localStorage.removeItem("cardwatch.collection.csv"); } catch (e) {} mine = false; rep = await soft("/portfolios/sample"); return draw(); }
+      try { await fetch(`/portfolios/${pid}`, {method: "DELETE"}); localStorage.removeItem("cardwatch.portfolio"); } catch (e) {} pid = null; rep = null; draw(); };
   };
   draw();
 }

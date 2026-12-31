@@ -230,5 +230,13 @@ def grade_csv(csv_text, scores, cards):
     return rep, matched
 
 
+def web_config():
+    """What the saved page needs to grade a collection without the server (the grade block in web/index.html)."""
+    from .games import _ALIASES
+    return {"aliases": ALIASES, "blend": BLEND, "grades": [list(g) for g in GRADES], "sub_scores": list(WEIGHTS),
+            "game_aliases": {a: k for k, names in _ALIASES.items() for a in names},
+            "profiles": {k: {"label": v["label"], "subject_noun": v["subject_noun"]} for k, v in PROFILES.items()}}
+
+
 def new_id():
     return uuid.uuid4().hex

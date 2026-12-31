@@ -3,7 +3,8 @@
     cardwatch export-ui out_dir --db market.db
 
 Writes out_dir/index.html and out_dir/snapshot.json. The page reads snapshot.json when it finds one next to it.
-Buyer and seller ids are never written. Grading your own collection still needs the running app.
+Buyer and seller ids are never written. The page grades a collection itself, in the browser, from the scores in
+the snapshot (a port of portfolio.py inside index.html, held to the Python by tests/test_web_grade.py).
 """
 import json
 import random
@@ -50,6 +51,8 @@ def export_snapshot(db_path, out_dir, sample_holdings=25, seed=1):
         c.delete(f"/portfolios/{rep['portfolio_id']}")
         rep["portfolio_id"] = "sample"           # the real id is random; a fixed one keeps the export reproducible
         snap["/portfolios/sample"] = rep
+    from .portfolio import web_config
+    snap["/portfolio-config"] = web_config()     # lets the page grade a collection in the browser
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(WEB / "index.html", out / "index.html")
