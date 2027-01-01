@@ -45,6 +45,7 @@ jobs:
         run: cardwatch tcgcsv --data data/tcgcsv --db market.db
 
       - name: Store the history on the data branch
+        if: always() && hashFiles('data/tcgcsv/state.json') != ''
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |

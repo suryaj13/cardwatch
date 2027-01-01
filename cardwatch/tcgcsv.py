@@ -50,10 +50,14 @@ class Client:
         self.session, self.pause, self.base, self.requests = session, pause, base, 0
 
     def _get(self, path, **kw):
-        r = self.session.get(self.base + path, timeout=60, **kw)
-        self.requests += 1
-        time.sleep(self.pause)
-        return r
+        for wait in (30, 90, 180, None):      # told to slow down: wait as long as asked (or longer each time), then try again
+            r = self.session.get(self.base + path, timeout=60, **kw)
+            self.requests += 1
+            time.sleep(self.pause)
+            if r.status_code != 429 or wait is None:
+                return r
+            asked = str((getattr(r, "headers", None) or {}).get("Retry-After", ""))
+            time.sleep(min(max(int(asked) if asked.isdigit() else 0, wait), 600) if self.pause else 0)
 
     def results(self, path):
         r = self._get(path)
@@ -67,12 +71,15 @@ class Client:
         return r.text
 
     def download(self, path, dest):
-        """Returns False when the file does not exist (a day TCGCSV has no archive for)."""
+        """Returns False when the file does not exist (a day TCGCSV has no archive for), None when still told to slow down."""
         r = self._get(path)
         if r.status_code == 404:
             return False
+        if r.status_code == 429:
+            return None
         r.raise_for_status()
         Path(dest).write_bytes(r.content)
+        time.sleep(self.pause * 20)           # archives are big files: a longer gap between them (3 seconds by default)
         return True
 
 
@@ -305,20 +312,27 @@ def backfill(client, store, days=120, log=print):
     todo = [d for d in (end - timedelta(days=i) for i in range(1, days + 1)) if d >= ARCHIVE_START and d.isoformat() not in done]
     got = 0
     tmp = store.root / "archive.tmp.7z"
-    for d in sorted(todo):
+    left = 0
+    for n, d in enumerate(sorted(todo, reverse=True)):        # newest first, so a run that is cut short has no gap before today
         day = d.isoformat()
         try:
-            if client.download(f"/archive/tcgplayer/prices-{day}.ppmd.7z", tmp):
+            ok = client.download(f"/archive/tcgplayer/prices-{day}.ppmd.7z", tmp)
+            if ok is None:                                    # rate limited even after waiting: keep what we have, the next
+                left = len(todo) - n                          # sync picks up from here
+                log(f"TCGCSV asked us to slow down; {left} past days left for the next sync")
+                break
+            if ok:
                 store.add_prices(read_archive(tmp, day, groups, wanted))
                 got += 1
             store.state["archives_done"].append(day)          # a missing day is remembered too, so it is not asked for again
         finally:
             tmp.unlink(missing_ok=True)
+        store.save()
         if got and got % 20 == 0:
-            store.save(); log(f"  {got} past days read")
+            log(f"  {got} past days read")
     store.state["archives_done"] = sorted(set(store.state["archives_done"]))
     store.save()
-    log(f"backfilled {got} past days ({len(todo) - got} had no archive)")
+    log(f"backfilled {got} past days ({len(todo) - got - left} had no archive)")
     return got
 
 
