@@ -1,4 +1,4 @@
-# cardwatch plan
+# cardquant plan
 
 Where the project stands and what comes next. Updated 2027-01-01.
 
@@ -20,8 +20,9 @@ Where the project stands and what comes next. Updated 2027-01-01.
 
 ## Sentiment and attention sources
 
-Reddit is parked: its Data API needs manual approval, and the collector stays switched off until credentials
-exist. The plan is to get the same signal from many smaller sources, so that no single one can be faked.
+Reddit is out: it stopped taking new requests for Data API access on October 31, 2026 and has said the remaining
+public API ends in March 2027, so there is no access request left to file. The collector stays in the code, switched
+off. The plan is to get the same signal from many smaller sources, so that no single one can be faked.
 
 Rule for every source: only a feed or API the site offers, checked against its terms first. No page scraping.
 
@@ -31,6 +32,7 @@ Rule for every source: only a feed or API the site offers, checked against its t
 |---|---|---|---|
 | Better name matching | Links posts that say "Luffy alt art" instead of the full product name, and talk about a set to its boxes and packs. | all | done |
 | More YouTube searches | Search by set name and by top cards, not just "market" phrases. Uses quota already available. | all | done (15 searches a day) |
+| YouTube channels | Every upload of 22 channels that talk about prices and value, with what is said when captions can be read. `cardquant creators` backtests what each channel names against its game's market. | all; sports once prices exist | done, not yet run against the real API |
 | Forum feeds (Discourse) | Collector discussion. Discourse forums publish `latest.rss` and `posts.rss`; Elite Fourum (Pokémon collecting) runs on Discourse. | Pokémon first | on hold: Elite Fourum asks agents not to systematically crawl it, so ask its admins first |
 | Wikipedia pageviews | Daily attention per character or set (Charizard, Monkey D. Luffy). Official Wikimedia API, free, no key. | character level | done (top 80 characters) |
 | More site feeds | Hobby news and finance blogs, podcasts. Each is one config line once the feed is confirmed. | all, sports included | find and confirm feeds |
@@ -49,7 +51,7 @@ Rule for every source: only a feed or API the site offers, checked against its t
 
 ### Step 3: blocked or paid, revisit later
 
-- Reddit Data API: file the access request; the collector is already written.
+- Reddit Data API: closed to new requests since October 31, 2026. Nothing to file.
 - Reddit Devvit app: possible, but only if the Devvit Rules allow sending data off the platform.
 - X: paid API.
 - Discord, TikTok, Facebook groups: no usable public API.

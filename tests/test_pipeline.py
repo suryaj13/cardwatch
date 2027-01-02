@@ -3,11 +3,11 @@ import re
 import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
-from cardwatch import store
-from cardwatch.api import create_app
-from cardwatch.ingest import load_dir
-from cardwatch.pipeline import run, run_db
-from cardwatch.simulate import simulate
+from cardquant import store
+from cardquant.api import create_app
+from cardquant.ingest import load_dir
+from cardquant.pipeline import run, run_db
+from cardquant.simulate import simulate
 
 
 @pytest.fixture(scope="module")
@@ -126,7 +126,7 @@ def test_csv_ingest_with_only_required_files(tmp_path, market):
 
 
 def test_component_weights_and_descriptions_line_up():
-    from cardwatch.score import COMPONENT_W, DESCRIPTIONS, WEIGHTS
+    from cardquant.score import COMPONENT_W, DESCRIPTIONS, WEIGHTS
     assert abs(sum(WEIGHTS.values()) - 1) < 1e-9
     for sub, comp in COMPONENT_W.items():
         assert abs(sum(comp.values()) - 1) < 1e-9, sub
@@ -134,7 +134,7 @@ def test_component_weights_and_descriptions_line_up():
 
 
 def test_every_component_is_computed_on_full_data(result):
-    from cardwatch.score import COMPONENT_W
+    from cardquant.score import COMPONENT_W
     comps = [json.loads(c) for c in result["scores"].components]
     for sub, comp in COMPONENT_W.items():
         for key in comp:
@@ -146,13 +146,13 @@ def test_every_component_is_computed_on_full_data(result):
 def test_past_scores_ignore_the_future(market, result):
     """Scoring as of day 80 must give the same answer whether or not later days exist."""
     import numpy as np
-    from cardwatch.pipeline import run as run_all
+    from cardquant.pipeline import run as run_all
     cut = sorted(market["listings"].date.unique())[80]
     early = {k: (v[v.date <= cut] if "date" in v.columns and k not in ("calendar", "truth") else v) for k, v in market.items()}
     a = run_all(early)["scores"].set_index("card_id")
     hist = result["score_history"]
     # the full run's history may not contain day 80 exactly, so recompute directly
-    from cardwatch.score import score_cards
+    from cardquant.score import score_cards
     daily_by = {cid: g.reset_index(drop=True) for cid, g in result["daily"].groupby("card_id", sort=False)}
     dates = np.array(sorted(result["daily"].date.unique()), dtype=object)
     b = score_cards(daily_by, result["spikes"], market["calendar"], dates, result["sales_marked"], market["cards"], asof_i=80).set_index("card_id")
@@ -185,7 +185,7 @@ Not A Real Card,OP99,1,1.00,
 
 
 def test_portfolio_grade(result, market):
-    from cardwatch.portfolio import grade_csv
+    from cardquant.portfolio import grade_csv
     rep, matched = grade_csv(COLLECTION, result["scores"], market["cards"])
     assert rep["import"] == {"rows_read": 4, "rows_matched": 3, "rows_unmatched": 1,
                              "columns_used": {"name": "Product Name", "set": "Set", "qty": "Quantity",
@@ -201,7 +201,7 @@ def test_portfolio_grade(result, market):
 
 
 def test_concentrated_collection_scores_lower_on_diversification(result, market):
-    from cardwatch.portfolio import grade_csv
+    from cardquant.portfolio import grade_csv
     ids = list(market["cards"].card_id[:20])
     spread = "card_id,qty\n" + "\n".join(f"{i},1" for i in ids)
     lumpy = "card_id,qty\n" + f"{ids[0]},500\n" + "\n".join(f"{i},1" for i in ids[1:])
@@ -229,7 +229,7 @@ def test_portfolio_api_round_trip(db):
 
 
 def test_callouts(result, market):
-    from cardwatch.callouts import build_callouts, render_markdown
+    from cardquant.callouts import build_callouts, render_markdown
     res = build_callouts(result["scores"], result["spikes"], result["alerts"], market["cards"], min_price=5, max_price=500)
     assert res and all(5 <= c["displayed_price"] <= 500 for c in res)
     assert [c["severity"] for c in res] == sorted((c["severity"] for c in res), reverse=True)
@@ -272,7 +272,7 @@ def multi_db(tmp_path_factory, multi):
 
 
 def test_game_names_map_to_profiles():
-    from cardwatch.games import game_key
+    from cardquant.games import game_key
     assert game_key("Pokémon") == game_key("pokemon") == game_key("Pokemon TCG") == "pokemon"
     assert game_key("Magic: The Gathering") == game_key("MTG") == "magic"
     assert game_key("One Piece") == game_key("one_piece") == "one_piece"
@@ -281,8 +281,8 @@ def test_game_names_map_to_profiles():
 
 
 def test_profiles_reweight_but_stay_normalised():
-    from cardwatch.games import PROFILES, component_weights
-    from cardwatch.score import COMPONENT_W
+    from cardquant.games import PROFILES, component_weights
+    from cardquant.score import COMPONENT_W
     for key in PROFILES:
         for sub, comp in component_weights(COMPONENT_W, key).items():
             assert abs(sum(comp.values()) - 1) < 1e-9, (key, sub)
@@ -334,8 +334,8 @@ def test_filters_and_game_endpoints(multi_db):
 
 
 def test_callouts_use_each_games_price_band(multi_result, multi):
-    from cardwatch.callouts import build_callouts
-    from cardwatch.games import PROFILES
+    from cardquant.callouts import build_callouts
+    from cardquant.games import PROFILES
     res = build_callouts(multi_result["scores"], multi_result["spikes"], multi_result["alerts"], multi["cards"], min_severity=0)
     assert res
     for x in res:
@@ -347,7 +347,7 @@ def test_callouts_use_each_games_price_band(multi_result, multi):
 
 
 def test_portfolio_across_games(multi_result, multi):
-    from cardwatch.portfolio import grade_csv
+    from cardquant.portfolio import grade_csv
     cards = multi_result["cards"]
     rows = ["card_id,qty"] + [f"{cid},1" for g in ("one_piece", "magic", "pokemon", "sports") for cid in cards[cards.game_key == g].card_id[:4]]
     rep, _ = grade_csv("\n".join(rows), multi_result["scores"], multi["cards"])
@@ -363,13 +363,13 @@ def test_portfolio_across_games(multi_result, multi):
 # ---------------- backtest ----------------
 @pytest.fixture(scope="module")
 def bt(multi_result, multi):
-    from cardwatch.backtest import run_backtest
+    from cardquant.backtest import run_backtest
     return run_backtest(multi_result["daily"], multi_result["spikes"], multi["calendar"], multi_result["sales_marked"],
                         multi_result["cards"], step=14, horizon=30)
 
 
 def test_backtest_shape(bt):
-    from cardwatch.score import COMPONENT_W
+    from cardquant.score import COMPONENT_W
     res, panel = bt
     assert res["rebalance_dates"] >= 3 and res["observations"] == len(panel)
     assert [b["band"] for b in res["bands"]] == [1, 2, 3, 4, 5]
@@ -383,7 +383,7 @@ def test_backtest_shape(bt):
 
 def test_backtest_never_looks_ahead(multi, multi_result):
     """Outcomes for a date must equal what you get from the raw clean prices after that date."""
-    from cardwatch.backtest import run_backtest
+    from cardquant.backtest import run_backtest
     _, panel = run_backtest(multi_result["daily"], multi_result["spikes"], multi["calendar"], multi_result["sales_marked"],
                             multi_result["cards"], step=30, horizon=30)
     r = panel.dropna(subset=["fwd_return"]).iloc[0]
@@ -399,8 +399,8 @@ def test_backtest_never_looks_ahead(multi, multi_result):
 
 def test_price_history_only_mode(multi):
     """A plain price table (no listings, no buyers) still scores and backtests; supply parts are skipped."""
-    from cardwatch.backtest import run_backtest
-    from cardwatch.ingest import from_price_history
+    from cardquant.backtest import run_backtest
+    from cardquant.ingest import from_price_history
     s = multi["sales"]; s = s[s.status == "settled"]
     prices = s.groupby(["card_id", "date"]).price.median().reset_index().merge(multi["cards"][["card_id", "name", "game", "set_code"]])
     tables = from_price_history(prices)
@@ -424,7 +424,7 @@ def test_price_history_only_mode(multi):
 
 
 def test_backtest_api(multi_db):
-    from cardwatch.cli import main
+    from cardquant.cli import main
     c = TestClient(create_app(multi_db))
     assert c.get("/backtest").status_code == 503
     main(["backtest", "--db", multi_db, "--step", "30", "--json"])
@@ -438,7 +438,7 @@ def test_backtest_api(multi_db):
 # ---------------- pump score, setups, trades, tuning ----------------
 @pytest.fixture(scope="module")
 def full(multi_result, multi):
-    from cardwatch.backtest import run_full
+    from cardquant.backtest import run_full
     return run_full(multi_result["daily"], multi_result["spikes"], multi["calendar"], multi_result["sales_marked"],
                     multi_result["cards"], multi_result["alerts"], step=7)
 
@@ -470,7 +470,7 @@ def test_signals_never_buy_a_blocked_card(multi_result):
 
 
 def test_trades_follow_the_rules(full, multi_result):
-    from cardwatch.trades import COST, HOLD_DAYS, STOP
+    from cardquant.trades import COST, HOLD_DAYS, STOP
     t = full["trades"]
     assert len(t) > 0
     closed = t[t.status == "closed"]
@@ -497,8 +497,8 @@ def test_trades_follow_the_rules(full, multi_result):
 
 
 def test_setups_are_graded_and_bad_ones_are_dropped(full, multi_result, multi):
-    from cardwatch.signals import SETUPS, evaluate
-    from cardwatch.trades import setup_status
+    from cardquant.signals import SETUPS, evaluate
+    from cardquant.trades import setup_status
     tr = full["summary"]["trading"]
     assert set(tr["setups"]) == set(SETUPS) and all(v["status"] in ("working", "not working", "unproven") for v in tr["setups"].values())
     for v in tr["setups"].values():
@@ -516,9 +516,9 @@ def test_setups_are_graded_and_bad_ones_are_dropped(full, multi_result, multi):
 
 def test_tuner_recomputes_scores_and_respects_limits(full):
     import numpy as np
-    from cardwatch.games import component_weights
-    from cardwatch.score import COMPONENT_W
-    from cardwatch.tune import CAP, FLOOR, _shifted, composite, tune
+    from cardquant.games import component_weights
+    from cardquant.score import COMPONENT_W
+    from cardquant.tune import CAP, FLOOR, _shifted, composite, tune
     p = full["panel"]
     for game, g in p.groupby("game_key"):
         again = composite(g, component_weights(COMPONENT_W, game))
@@ -541,8 +541,8 @@ def test_tuner_recomputes_scores_and_respects_limits(full):
 
 def test_tuned_weights_change_the_score(multi_result, multi):
     import numpy as np
-    from cardwatch.games import component_weights
-    from cardwatch.score import COMPONENT_W, score_cards
+    from cardquant.games import component_weights
+    from cardquant.score import COMPONENT_W, score_cards
     daily_by = {cid: g.reset_index(drop=True) for cid, g in multi_result["daily"].groupby("card_id", sort=False)}
     dates = np.array(sorted(multi_result["daily"].date.unique()), dtype=object)
     w = component_weights(COMPONENT_W, "magic")
@@ -560,7 +560,7 @@ def test_tuned_weights_change_the_score(multi_result, multi):
 
 
 def test_research_commands_and_endpoints(multi_db):
-    from cardwatch.cli import main
+    from cardquant.cli import main
     c = TestClient(create_app(multi_db))
     assert isinstance(c.get("/positions").json()["would_buy"], list)
     main(["iterate", "--db", multi_db, "--step", "14"])
@@ -589,7 +589,7 @@ def test_research_commands_and_endpoints(multi_db):
 def test_buy_below_fair_value_and_selling_cost_are_optional_knobs(full, multi_result):
     """Default is asset valuation: no fee, full fair value. The knobs shift every position by the expected amount."""
     import numpy as np
-    from cardwatch.trades import simulate
+    from cardquant.trades import simulate
     daily_by = {cid: g.reset_index(drop=True) for cid, g in multi_result["daily"].groupby("card_id", sort=False)}
     dates = np.array(sorted(multi_result["daily"].date.unique()), dtype=object)
     keys = dict(zip(multi_result["cards"].card_id, multi_result["cards"].game_key))
@@ -604,7 +604,7 @@ def test_buy_below_fair_value_and_selling_cost_are_optional_knobs(full, multi_re
 
 # ---------------- sentiment from several sources ----------------
 def test_tone_reads_card_slang_and_negation():
-    from cardwatch.sentiment import tone_of
+    from cardquant.sentiment import tone_of
     assert tone_of("this card is sick, absolute grail")[0] > 0
     assert tone_of("so overpriced, total bubble")[0] < 0
     assert tone_of("honestly not worth it")[0] < 0 and tone_of("not overpriced at all")[0] > 0
@@ -614,7 +614,7 @@ def test_tone_reads_card_slang_and_negation():
 
 
 def test_posts_are_linked_to_the_right_cards():
-    from cardwatch.sentiment import CardIndex
+    from cardquant.sentiment import CardIndex
     cards = pd.DataFrame({"card_id": ["a", "b", "c", "d", "e"],
                           "name": ["Monkey D. Luffy", "Monkey D. Luffy", "Charizard ex", "Black Lotus", "Sol"],
                           "game": ["One Piece", "One Piece", "Pokemon", "Magic", "Magic"],
@@ -629,7 +629,7 @@ def test_posts_are_linked_to_the_right_cards():
 
 
 def test_one_author_counts_once_and_text_is_not_stored():
-    from cardwatch.sentiment import aggregate, link_posts
+    from cardquant.sentiment import aggregate, link_posts
     cards = pd.DataFrame({"card_id": ["a"], "name": ["Black Lotus"], "game": ["Magic"], "set_code": ["LEA"]})
     posts = pd.DataFrame([
         ("reddit", "1", "2026-12-01", "bob", "Black Lotus is a grail", "magic", "u1", 5),
@@ -650,7 +650,7 @@ def test_one_author_counts_once_and_text_is_not_stored():
 
 
 def test_a_failing_source_does_not_stop_the_others():
-    from cardwatch.sentiment import POST_COLS, collect
+    from cardquant.sentiment import POST_COLS, collect
     cards = pd.DataFrame({"card_id": ["a"], "name": ["Black Lotus"], "game": ["Magic"], "set_code": ["LEA"]})
 
     class Good:
@@ -674,8 +674,8 @@ def test_a_failing_source_does_not_stop_the_others():
 
 
 def test_sentiment_command_end_to_end(tmp_path, market):
-    """Posts in a CSV -> `cardwatch sentiment` -> rescoring picks up per-source chatter and manipulation talk."""
-    from cardwatch.cli import main
+    """Posts in a CSV -> `cardquant sentiment` -> rescoring picks up per-source chatter and manipulation talk."""
+    from cardquant.cli import main
     db = str(tmp_path / "s.db")
     con = store.connect(db)
     for name, df in market.items():
@@ -764,7 +764,7 @@ def test_below_rip_value_setup_only_fires_on_cheap_sealed(sealed_result):
 
 
 def test_product_type_filters_and_collection_split(tmp_path, sealed_market, sealed_result):
-    from cardwatch.portfolio import grade_csv
+    from cardquant.portfolio import grade_csv
     path = str(tmp_path / "s.db")
     con = store.connect(path)
     for name, df in sealed_market.items():
@@ -787,7 +787,7 @@ def test_product_type_filters_and_collection_split(tmp_path, sealed_market, seal
 
 
 def test_web_app_is_served_and_exports_without_account_ids(tmp_path, sealed_market):
-    from cardwatch.export import export_snapshot
+    from cardquant.export import export_snapshot
     path = str(tmp_path / "w.db")
     con = store.connect(path)
     for name, df in sealed_market.items():
@@ -795,7 +795,7 @@ def test_web_app_is_served_and_exports_without_account_ids(tmp_path, sealed_mark
     con.close()
     run_db(path)
     r = TestClient(create_app(path)).get("/")
-    assert r.status_code == 200 and "<title>cardwatch</title>" in r.text
+    assert r.status_code == 200 and "<title>cardquant</title>" in r.text
     info = export_snapshot(path, tmp_path / "site", sample_holdings=8)
     text = (tmp_path / "site" / "snapshot.json").read_text()
     snap = json.loads(text)
@@ -814,7 +814,7 @@ def test_web_app_is_served_and_exports_without_account_ids(tmp_path, sealed_mark
 
 
 def test_every_asset_links_to_an_official_page_and_a_listing():
-    from cardwatch.games import links_for
+    from cardquant.games import links_for
     op = links_for({"name": "Monkey.D.Luffy", "set_code": "OP05", "game": "One Piece", "subject": "Luffy"})
     assert [l["kind"] for l in op] == ["official", "listing"] and not any(l["exact"] for l in op)
     assert "onepiece-cardgame.com" in op[0]["url"] and "Luffy" in op[0]["url"] and "tcgplayer.com" in op[1]["url"] and "OP05" in op[1]["url"]
@@ -834,7 +834,7 @@ def test_card_rows_carry_links(multi_db):
 
 
 def test_card_pictures_come_from_a_named_source_and_only_when_known(multi_db):
-    from cardwatch.games import image_for
+    from cardquant.games import image_for
     assert image_for({"name": "Card 0001", "game": "Magic"}) is None                      # never guessed from a name
     assert image_for({"image_url": "http://plain.example/x.png"}) is None                 # https only
     assert image_for({"image_url": "https://cards.scryfall.io/normal/a.jpg"}) == {"url": "https://cards.scryfall.io/normal/a.jpg", "source": "cards.scryfall.io"}
@@ -926,11 +926,11 @@ class _FakeTCGCSV:
 def test_tcgcsv_import_brings_real_names_pictures_links_and_history(tmp_path):
     import re as _re
     globals().setdefault("re", _re)
-    from cardwatch import tcgcsv
+    from cardquant import tcgcsv
     fake = _FakeTCGCSV(tmp_path, days=70)
     client = tcgcsv.Client(session=fake, pause=0)
     tables, source = tcgcsv.sync(tmp_path / "data", games=("one_piece", "pokemon"), top=10, sealed_top=10, min_price=5.0, days=90, client=client, log=lambda *a: None)
-    assert fake.headers["User-Agent"].startswith("cardwatch/")
+    assert fake.headers["User-Agent"].startswith("cardquant/")
     cards = tables["cards"].set_index("card_id")
     luffy = cards.loc["tcg1-normal"]
     assert luffy["name"] == "Monkey.D.Luffy (119) (Alternate Art)" and luffy["subject"] == "Monkey.D.Luffy" and luffy["game"] == "One Piece"
@@ -961,7 +961,7 @@ def test_tcgcsv_import_brings_real_names_pictures_links_and_history(tmp_path):
     res = run(t2)
     sc = res["scores"].set_index("card_id")
     assert res["scorecard"]["price_only"] and sc.loc["tcg1-normal", "clean_price"] > 300
-    from cardwatch.games import image_for, links_for
+    from cardquant.games import image_for, links_for
     row = {**res["cards"].set_index("card_id").loc["tcg1-normal"].to_dict()}
     assert image_for(row)["source"] == "tcgplayer-cdn.tcgplayer.com"
     ln = {l["kind"]: l for l in links_for(row)}
@@ -971,10 +971,10 @@ def test_tcgcsv_import_brings_real_names_pictures_links_and_history(tmp_path):
 def test_price_only_model_on_known_events():
     """Prices only, with planted events: bought-out listings and unwinding pumps get flagged, real moves and quiet cards do not."""
     import numpy as np
-    from cardwatch.ingest import from_price_history
-    from cardwatch.score import score_cards
-    from cardwatch.signals import evaluate
-    from cardwatch.simulate import simulate_price_only
+    from cardquant.ingest import from_price_history
+    from cardquant.score import score_cards
+    from cardquant.signals import evaluate
+    from cardquant.simulate import simulate_price_only
     hist, truth = simulate_price_only(300, 120, seed=11)
     res = run(from_price_history(hist))
     sp = res["spikes"].merge(truth[["card_id", "kind", "day"]], on="card_id")
@@ -1012,7 +1012,7 @@ def _named_cards():
 
 
 def test_posts_link_by_the_name_people_type_not_only_the_catalog_name():
-    from cardwatch.sentiment import CardIndex
+    from cardquant.sentiment import CardIndex
     ix = CardIndex(_named_cards())
     assert ix.find("Monkey D. Luffy alt art is going crazy", "one_piece") == {"a": False}      # the version narrows it
     assert ix.find("the monkey d luffy from OP07", "one_piece") == {"c": False}                # the set narrows it
@@ -1022,7 +1022,7 @@ def test_posts_link_by_the_name_people_type_not_only_the_catalog_name():
 
 
 def test_wikipedia_attention_goes_to_every_single_of_the_character():
-    from cardwatch.sentiment import WikipediaSource
+    from cardquant.sentiment import WikipediaSource
 
     class Resp:
         def __init__(self, code, items): self.status_code, self._items = code, items

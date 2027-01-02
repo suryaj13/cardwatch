@@ -3,7 +3,8 @@
 Sources (each is optional; a source that fails or lacks credentials is skipped and reported):
   reddit    Reddit's official Data API through PRAW. Needs approved credentials; this never
             scrapes Reddit pages or uses unauthenticated endpoints.
-  youtube   YouTube Data API v3 (free key): video titles, descriptions and view counts.
+  youtube   YouTube Data API v3 (free key): keyword searches, and every upload of the channels you follow
+            (titles, descriptions, view counts, and what is said when captions can be read).
   rss       Any public RSS/Atom feed: forums, blogs, news sites that publish one.
   trends    Google Trends search interest through pytrends (unofficial, rate-limited, can break).
   csv       A file of posts you gathered yourself: source,date,author,text[,game,url,engagement].
@@ -169,7 +170,8 @@ def link_posts(posts, cards, scorer=tone_of):
     idx = CardIndex(cards)
     rows = []
     for p in posts.itertuples():
-        hits = idx.find(p.text, getattr(p, "game", None))
+        game = getattr(p, "game", None)
+        hits = idx.find(p.text, game if isinstance(game, str) and game else None)      # no game: any game can match
         if not hits:
             continue
         tone, manip = scorer(p.text)
@@ -241,7 +243,7 @@ class RedditSource:
     name = "reddit"
 
     def __init__(self, subreddits, limit=200, comments=20, client_id_env="REDDIT_CLIENT_ID",
-                 client_secret_env="REDDIT_CLIENT_SECRET", user_agent="cardwatch research (non-commercial)", **_):
+                 client_secret_env="REDDIT_CLIENT_SECRET", user_agent="cardquant research (non-commercial)", **_):
         self.subreddits, self.limit, self.comments = subreddits, limit, comments
         self.id_env, self.secret_env, self.agent = client_id_env, client_secret_env, user_agent
 
@@ -268,33 +270,142 @@ class RedditSource:
         return pd.DataFrame(rows, columns=POST_COLS)
 
 
-class YouTubeSource:
-    """YouTube Data API v3. queries: [{"q": "one piece tcg market", "game": "one_piece"}]. Each search costs quota."""
-    name = "youtube"
+def channel_key(channel_id):
+    """How a YouTube channel appears in the stored posts: authors are kept as hashes, never as names."""
+    return hashlib.sha256(f"youtube:{channel_id}".encode()).hexdigest()[:16]
 
-    def __init__(self, queries, max_results=25, key_env="YOUTUBE_API_KEY", **_):
-        self.queries, self.max_results, self.key_env = queries, max_results, key_env
+
+def _transcript(video_id, limit=20000):
+    """The spoken words of a video, when YouTube serves captions for it. Needs `youtube-transcript-api`.
+    YouTube often refuses these requests from cloud servers, so a miss is normal and returns ''."""
+    try:
+        from youtube_transcript_api import YouTubeTranscriptApi as Api
+        try:
+            parts = [getattr(x, "text", None) or x.get("text", "") for x in Api().fetch(video_id)]       # 1.x
+        except (AttributeError, TypeError):
+            parts = [x["text"] for x in Api.get_transcript(video_id)]                                     # older releases
+        return " ".join(parts)[:limit]
+    except Exception:
+        return ""
+
+
+class YouTubeSource:
+    """YouTube Data API v3 (free key), two ways in:
+
+    queries   [{"q": "one piece tcg market", "game": "one_piece"}]: a keyword search. 100 quota units each.
+    channels  [{"name": "Alpha Investments", "handle": "@AlphaInvestments", "game": ""}]: every upload of a channel
+              you trust, back `channel_days` days. About 2 units a channel a day. Give "id" (UC...) or "handle" when you
+              know it; with only a name the channel is looked up once (100 units) and remembered in `cache`.
+              A blank game means the channel covers several games, so a card of any game can match.
+    transcripts = true also reads what is said in each new video (see _transcript); off by default.
+    After fetch(), .details lists the channels that were followed, for the creator track record (creators.py)."""
+    name = "youtube"
+    API = "https://www.googleapis.com/youtube/v3"
+
+    def __init__(self, queries=None, channels=None, max_results=25, key_env="YOUTUBE_API_KEY", channel_days=120,
+                 max_videos=150, transcripts=False, max_transcripts=40, cache="data/sentiment/channels.json",
+                 get=None, transcript=None, **_):
+        self.queries, self.channels, self.max_results, self.key_env = queries or [], channels or [], max_results, key_env
+        self.channel_days, self.max_videos, self.transcripts, self.max_transcripts = channel_days, max_videos, transcripts, max_transcripts
+        self.cache, self._get, self._transcript, self.details = cache, get, transcript or _transcript, None
+
+    def _call(self, path, **params):
+        if self._get:                                                # tests pass a stand-in
+            return self._get(path, params)
+        import requests
+        r = requests.get(f"{self.API}/{path}", timeout=30, params={**params, "key": os.environ[self.key_env]})
+        r.raise_for_status()
+        return r.json()
+
+    def _views(self, ids):
+        out = {}
+        for i in range(0, len(ids), 50):
+            v = self._call("videos", part="statistics", id=",".join(ids[i:i + 50]))
+            out.update({x["id"]: int(x.get("statistics", {}).get("viewCount", 0)) for x in v.get("items", [])})
+        return out
+
+    def _resolve(self, ch, known):
+        """A channel's id, title and uploads playlist. Looked up once, then read from the cache file."""
+        want = ch.get("id") or ch.get("handle") or ch["name"]
+        if want in known:
+            return known[want]
+        if ch.get("id"):
+            items = self._call("channels", part="snippet,contentDetails", id=ch["id"]).get("items", [])
+        elif ch.get("handle"):
+            items = self._call("channels", part="snippet,contentDetails", forHandle=ch["handle"]).get("items", [])
+        else:
+            found = self._call("search", part="snippet", type="channel", q=ch["name"], maxResults=1).get("items", [])
+            items = self._call("channels", part="snippet,contentDetails", id=found[0]["id"]["channelId"]).get("items", []) if found else []
+        if not items:
+            return None
+        known[want] = {"id": items[0]["id"], "title": items[0]["snippet"]["title"],
+                       "uploads": items[0]["contentDetails"]["relatedPlaylists"]["uploads"]}
+        return known[want]
+
+    def _uploads(self, playlist, since):
+        """A channel's videos, newest first, back to `since`."""
+        out, token = [], None
+        while len(out) < self.max_videos:
+            page = self._call("playlistItems", part="snippet,contentDetails", playlistId=playlist, maxResults=50,
+                              **({"pageToken": token} if token else {}))
+            for it in page.get("items", []):
+                when = (it["contentDetails"].get("videoPublishedAt") or it["snippet"]["publishedAt"])[:10]
+                if when < since:
+                    return out
+                out.append((it["contentDetails"]["videoId"], when, it["snippet"].get("title", ""), it["snippet"].get("description", "")))
+            token = page.get("nextPageToken")
+            if not token:
+                break
+        return out
+
+    def _from_channels(self, since):
+        import json
+        from pathlib import Path
+        cache = Path(self.cache) if self.cache else None
+        known = json.loads(cache.read_text()) if cache and cache.exists() else {}
+        seen = set(known.pop("_transcribed", []))
+        start = min(pd.Timestamp(since), pd.Timestamp.now().normalize() - pd.Timedelta(days=self.channel_days)).strftime("%Y-%m-%d")
+        rows, details, budget = [], [], self.max_transcripts
+        for ch in self.channels:
+            try:
+                info = self._resolve(ch, known)
+                if not info:
+                    details.append({"name": ch["name"], "ok": False, "error": "channel not found"})
+                    continue
+                vids = self._uploads(info["uploads"], start)
+                views = self._views([v[0] for v in vids])
+                heard = 0
+                for vid, when, title, desc in vids:
+                    said = ""
+                    if self.transcripts and budget > 0 and vid not in seen:      # each video is transcribed once
+                        said = self._transcript(vid); budget -= 1; seen.add(vid); heard += bool(said)
+                    rows.append(("youtube", vid, when, info["id"], f"{title} {desc} {said}", ch.get("game") or None,
+                                 f"https://www.youtube.com/watch?v={vid}", views.get(vid, 0)))
+                details.append({"name": ch["name"], "title": info["title"], "id": info["id"], "key": channel_key(info["id"]),
+                                "game": ch.get("game") or None, "url": f"https://www.youtube.com/channel/{info['id']}",
+                                "ok": True, "videos": len(vids), "transcripts": heard})
+            except Exception as e:                                   # one channel must not sink the others
+                details.append({"name": ch["name"], "ok": False, "error": f"{type(e).__name__}: {e}"})
+        if cache:
+            cache.parent.mkdir(parents=True, exist_ok=True)
+            cache.write_text(json.dumps({**known, "_transcribed": sorted(seen)[-5000:]}, indent=1))
+        self.details = details
+        return rows
 
     def fetch(self, since):
-        key = os.environ.get(self.key_env)
-        if not key:
+        if not self._get and not os.environ.get(self.key_env):
             raise RuntimeError(f"set {self.key_env} to a YouTube Data API key")
-        import requests
-        api, rows = "https://www.googleapis.com/youtube/v3", []
+        rows = self._from_channels(since) if self.channels else []
+        have = {r[1] for r in rows}
         after = pd.Timestamp(since).strftime("%Y-%m-%dT00:00:00Z")
         for q in self.queries:
-            s = requests.get(f"{api}/search", timeout=30, params={"part": "snippet", "q": q["q"], "type": "video", "order": "date",
-                                                                   "publishedAfter": after, "maxResults": self.max_results, "key": key})
-            s.raise_for_status()
-            items = s.json().get("items", [])
-            ids = ",".join(i["id"]["videoId"] for i in items)
-            views = {}
-            if ids:
-                v = requests.get(f"{api}/videos", timeout=30, params={"part": "statistics", "id": ids, "key": key})
-                v.raise_for_status()
-                views = {i["id"]: int(i["statistics"].get("viewCount", 0)) for i in v.json().get("items", [])}
+            items = self._call("search", part="snippet", q=q["q"], type="video", order="date", publishedAfter=after,
+                               maxResults=self.max_results).get("items", [])
+            views = self._views([i["id"]["videoId"] for i in items])
             for i in items:
                 sn, vid = i["snippet"], i["id"]["videoId"]
+                if vid in have:                                      # already read from its channel, with more detail
+                    continue
                 rows.append(("youtube", vid, sn["publishedAt"][:10], sn.get("channelId"), f"{sn.get('title', '')} {sn.get('description', '')}",
                              q.get("game"), f"https://www.youtube.com/watch?v={vid}", views.get(vid, 0)))
         return pd.DataFrame(rows, columns=POST_COLS)
@@ -365,7 +476,7 @@ class WikipediaSource:
         rows = []
         for title in top:
             url = f"{self.API}/{quote(title.replace(' ', '_'), safe='')}/daily/{start:%Y%m%d}/{end:%Y%m%d}"
-            r = session.get(url, timeout=30, headers={"User-Agent": "cardwatch/0.1 (+https://github.com/suryaj13/cardwatch)"})
+            r = session.get(url, timeout=30, headers={"User-Agent": "cardquant/0.1 (+https://github.com/suryaj13/cardquant)"})
             time.sleep(self.pause)
             if r.status_code != 200:                           # no article under that name
                 continue
@@ -403,7 +514,8 @@ def collect(config, cards, since, scorer=tone_of, sources=None):
             else:
                 df = src.fetch(since)
                 posts.append(df)
-                report.append({"source": name, "ok": True, "rows": int(len(df)), "kind": "posts"})
+                report.append({"source": name, "ok": True, "rows": int(len(df)), "kind": "posts",
+                               **({"details": src.details} if getattr(src, "details", None) else {})})
         except Exception as e:                                       # one bad source must not sink the run
             report.append({"source": name, "ok": False, "error": f"{type(e).__name__}: {e}"})
     raw = pd.concat(posts, ignore_index=True) if posts else pd.DataFrame(columns=POST_COLS)

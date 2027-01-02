@@ -1,25 +1,25 @@
 """Command line.
 
-  cardwatch demo                       simulate a market, run everything, print a summary
-  cardwatch simulate --db market.db    write a synthetic market to a database
-  cardwatch ingest DIR --db market.db  load real data from CSVs (see cardwatch/ingest.py)
-  cardwatch run --db market.db         compute prices, spikes, scores and the scorecard
-  cardwatch serve --db market.db       start the web app and JSON API on http://127.0.0.1:8000
-cardwatch export-ui out --db market.db    save the web app with a frozen copy of the data (no server needed)
-  cardwatch portfolio my.csv --db market.db    grade a collection exported from Collectr or similar
-  cardwatch sentiment --db market.db --config sentiment.toml --since 2026-10-01
+  cardquant demo                       simulate a market, run everything, print a summary
+  cardquant simulate --db market.db    write a synthetic market to a database
+  cardquant ingest DIR --db market.db  load real data from CSVs (see cardquant/ingest.py)
+  cardquant run --db market.db         compute prices, spikes, scores and the scorecard
+  cardquant serve --db market.db       start the web app and JSON API on http://127.0.0.1:8000
+cardquant export-ui out --db market.db    save the web app with a frozen copy of the data (no server needed)
+  cardquant portfolio my.csv --db market.db    grade a collection exported from Collectr or similar
+  cardquant sentiment --db market.db --config sentiment.toml --since 2026-10-01
                                        pull chatter from every configured source and rebuild the sentiment tables
-  cardwatch pump --db market.db        cards whose price looks pushed, with the reasons
-  cardwatch positions --db market.db   cards the model would buy today, and why
-  cardwatch backtest --db market.db    walk-forward test: score vs outcomes, plus every simulated trade
-  cardwatch tune --db market.db --apply    refit score weights; keeps only changes that hold on held-back dates
-  cardwatch iterate --db market.db     run -> backtest -> tune -> apply -> run -> backtest, and log the change
-  cardwatch tcgcsv --data data/tcgcsv --db market.db    real cards, sealed product, pictures and daily prices (tcgcsv.com)
-cardwatch ingest-prices prices.csv --db market.db     load a plain price history (card_id,date,price,...)
-  cardwatch ingest-prices AllPrices.json --mtgjson --db market.db
-  cardwatch callouts --db market.db --min-price 20 --max-price 300 --md callouts.md
+  cardquant pump --db market.db        cards whose price looks pushed, with the reasons
+  cardquant positions --db market.db   cards the model would buy today, and why
+  cardquant backtest --db market.db    walk-forward test: score vs outcomes, plus every simulated trade
+  cardquant tune --db market.db --apply    refit score weights; keeps only changes that hold on held-back dates
+  cardquant iterate --db market.db     run -> backtest -> tune -> apply -> run -> backtest, and log the change
+  cardquant tcgcsv --data data/tcgcsv --db market.db    real cards, sealed product, pictures and daily prices (tcgcsv.com)
+cardquant ingest-prices prices.csv --db market.db     load a plain price history (card_id,date,price,...)
+  cardquant ingest-prices AllPrices.json --mtgjson --db market.db
+  cardquant callouts --db market.db --min-price 20 --max-price 300 --md callouts.md
                                        scan a price band and call out fishy, speculative and thin cards
-  cardwatch sample-collection out.csv --db market.db   write an example collection CSV to try it with
+  cardquant sample-collection out.csv --db market.db   write an example collection CSV to try it with
 """
 import argparse
 import pandas as pd
@@ -134,7 +134,7 @@ def _research(a):
         simulated = store.has(con, "truth") and len(store.load(con, "truth")) > 0
         con.close()
         if t["daily"].empty:
-            raise SystemExit("run `cardwatch run` first")
+            raise SystemExit("run `cardquant run` first")
         out = run_full(t["daily"], t["spikes"], t["calendar"], t["sales_marked"], t["cards"], t["alerts"],
                        a.step, a.horizon, a.min_history, a.cost, weights, buy_at=a.buy_at)
         out["summary"]["simulated"] = bool(simulated)
@@ -163,7 +163,7 @@ def _research(a):
         print(json.dumps(rep, indent=2)) if a.json else _print_tune(rep)
         if a.apply and new_w:
             con = store.connect(a.db); store.save_meta(con, "tuned_weights", {**(weights or {}), **new_w}); con.close()
-            print(f"\nsaved tuned weights for: {', '.join(sorted(new_w))}. Run `cardwatch run` to rescore with them.")
+            print(f"\nsaved tuned weights for: {', '.join(sorted(new_w))}. Run `cardquant run` to rescore with them.")
         elif new_w:
             print("\nnot saved; add --apply to keep the accepted weights")
         return
@@ -184,11 +184,11 @@ def _research(a):
     store.save_meta(con, "tuning_log", log + [entry]); con.close()
     print(f"\nIteration {len(log) + 1} logged. Score vs drawdown: {entry['ic_drawdown_before']} -> {entry['ic_drawdown_after']} "
           f"(more negative is better). Tuned: {', '.join(sorted(new_w)) or 'nothing accepted'}.")
-    print("The held-back dates are now used up for these weights. Run `cardwatch iterate` again when new data arrives.")
+    print("The held-back dates are now used up for these weights. Run `cardquant iterate` again when new data arrives.")
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog="cardwatch", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(prog="cardquant", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name in ("demo", "simulate"):
         p = sub.add_parser(name)
@@ -210,6 +210,7 @@ def main(argv=None):
             p.add_argument("--apply", action="store_true", help="save accepted weights so the next run uses them")
     p = sub.add_parser("sentiment"); p.add_argument("--db", default="market.db"); p.add_argument("--config", required=True)
     p.add_argument("--since", required=True); p.add_argument("--scorer", default="lexicon", choices=["lexicon", "transformer"])
+    p = sub.add_parser("creators", help="how the assets each followed YouTube channel named did afterwards"); p.add_argument("--db", default="market.db")
     p = sub.add_parser("pump"); p.add_argument("--db", default="market.db"); p.add_argument("--min", type=float, default=35); p.add_argument("--top", type=int, default=20)
     p = sub.add_parser("positions"); p.add_argument("--db", default="market.db")
     p = sub.add_parser("ingest-prices"); p.add_argument("file"); p.add_argument("--db", default="market.db"); p.add_argument("--mtgjson", action="store_true")
@@ -238,7 +239,7 @@ def main(argv=None):
             hist, truth = simulate_price_only(a.cards, min(a.days, 120), a.seed)
             _write(a.db, from_price_history(hist))
             con = store.connect(a.db)
-            store.save_meta(con, "data_source", {"name": "built-in simulator, prices only", "url": "https://github.com/suryaj13/cardwatch",
+            store.save_meta(con, "data_source", {"name": "built-in simulator, prices only", "url": "https://github.com/suryaj13/cardquant",
                                                  "updated": "made up", "simulated": True})
             con.close()
         else:
@@ -275,12 +276,42 @@ def main(argv=None):
         if len(interest):
             keep = store.load(con, "search_interest") if store.has(con, "search_interest") else interest.iloc[:0]
             store.save(con, "search_interest", pd.concat([keep, interest]).drop_duplicates(["card_id", "date"], keep="last"))
+        followed = [d for r in report for d in r.get("details", [])]
+        if followed:                                 # who was followed, for the creator track record
+            store.save_meta(con, "youtube_channels", followed)
         con.close()
+        for d in followed:
+            print(f"  channel  {d['name']:<28} " + (f"{d['videos']} videos, {d['transcripts']} transcripts read ({d['title']})" if d["ok"] else f"SKIPPED: {d['error']}"))
         for r in report:
             extra = f", {r['linked_to_cards']} mention a card we track" if "linked_to_cards" in r else ""
             print(f"  {r['source']:<8} " + (f"ok: {r['rows']} {r['kind']}{extra}" if r["ok"] else f"SKIPPED: {r['error']}"))
         print(f"{len(linked)} new post-card links; {len(posts)} stored; sentiment covers {sent.card_id.nunique()} cards. "
-              "Run `cardwatch run` to rescore.")
+              "Run `cardquant run` to rescore.")
+    elif a.cmd == "creators":
+        from .creators import report
+        con = store.connect(a.db)
+        chans = store.load_meta(con, "youtube_channels")
+        if not chans or not store.has(con, "posts"):
+            raise SystemExit("no channels followed yet: add [youtube] channels to the sentiment config, then `cardquant sentiment`")
+        r = report(store.load(con, "posts"), store.load(con, "daily"), store.load(con, "cards"), chans,
+                   store.load(con, "scores") if store.has(con, "scores") else None, store.load(con, "signals") if store.has(con, "signals") else None)
+        con.close()
+        pc = lambda v: "   –  " if v is None else f"{v:+6.1%}"
+        print(f"{r['followed']} channels, {r['calls']} calls, {r['price_days']} days of prices. Excess = return minus the same game's average asset; beat = did better than its middle asset.")
+        print(f"{'channel':<30}{'named':>6}  " + "  ".join(f"{h:>3}d: calls  beat    mean" for h in r["horizons"]))
+        for row in r["channels"] + [r["overall"]]:
+            cells = []
+            for h in r["horizons"]:
+                s = row["horizons"][str(h)]
+                cells.append(f"      {s['calls']:>5} {'  – ' if s['beat_market'] is None else format(s['beat_market'], '4.0%')}  {pc(s['mean_excess'])}")
+            print(f"{row['channel'][:29]:<30}{row['assets_named']:>6}  " + "  ".join(cells))
+            v = row["horizons"][str(r["horizons"][1])]["verdict"]
+            print(f"{'':<30}        30 days: {v}" + ("; early rise is given back by 60 days" if row.get("gives_back") else ""))
+        for x in r["not_found"]:
+            print(f"  not followed: {x['name']} ({x['error']})")
+        print(f"\nNamed for the first time in the last {r['fresh_days']} days:")
+        for f in r["fresh"][:20]:
+            print(f"  {f['first_named']}  {f['name'][:44]:<44} {', '.join(f['channels'])[:40]:<40} since {pc(f['change_since_named'])}  {'; '.join(f['notes'])}")
     elif a.cmd == "pump":
         con = store.connect(a.db)
         df = store.query(con, "SELECT g.*, c.name, c.game, s.clean_price, s.grade FROM signals g JOIN cards c USING (card_id) "
@@ -298,7 +329,7 @@ def main(argv=None):
         status = store.load_meta(con, "setup_status", {})
         open_ = store.load(con, "trades", "WHERE status='open' ORDER BY entry_date") if store.has(con, "trades") else None
         con.close()
-        print(f"Would buy today: {len(df)} card(s)" + ("" if status else "   (setups are untested until you run `cardwatch backtest`)"))
+        print(f"Would buy today: {len(df)} card(s)" + ("" if status else "   (setups are untested until you run `cardquant backtest`)"))
         for r in df.itertuples():
             print(f"\n  {r.name} ({r.game}) fair value ${r.fair_price:,.2f}  quality {r.quality:.0f} grade {r.grade}  pump {r.pump_score:.0f}")
             for k, why in json.loads(r.setups).items():
@@ -358,7 +389,7 @@ def main(argv=None):
                               not a.no_backfill, a.max_groups)
         _write(a.db, tables)
         con = store.connect(a.db); store.save_meta(con, "data_source", source); con.close()
-        print(f"loaded {len(tables['cards'])} real assets into {a.db}. Next: cardwatch run --db {a.db}")
+        print(f"loaded {len(tables['cards'])} real assets into {a.db}. Next: cardquant run --db {a.db}")
     elif a.cmd == "export-ui":
         from .export import export_snapshot
         r = export_snapshot(a.db, a.out)

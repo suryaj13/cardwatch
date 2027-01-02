@@ -1,5 +1,5 @@
 # Sources the daily build reads (see .github/workflows/real-data.yml). A source that fails is skipped and reported.
-# Credentials come from repository secrets, never from this file. Reddit is off until its API access is approved.
+# Credentials come from repository secrets, never from this file. Reddit is off: it stopped taking new API access requests on October 31, 2026 (see the README).
 
 [youtube]                  # YOUTUBE_API_KEY; each search costs 100 of the 10,000 free units a day (15 searches = 1,500)
 max_results = 25
@@ -19,6 +19,44 @@ queries = [
   { q = "mtg cards to buy now", game = "magic" },
   { q = "mtg collector booster box prices", game = "magic" },
   { q = "mtg commander staples price", game = "magic" },
+]
+
+# Channels whose every upload is read (about 2 quota units a channel a day). These were picked for talking about
+# prices, value and sealed product, not pack openings. `cardquant creators` then shows, per channel, what the assets
+# it named did afterwards, so a channel earns its place or loses it on the record. Edit freely.
+# Give "handle" (@name) or "id" (UC...) when you know it; with a name alone the channel is looked up once by search.
+# The first build prints the title of the channel each entry resolved to: check that list once.
+channel_days = 120         # how far back a channel's uploads are read, so the record has history from day one
+transcripts = true         # also read what is said, when YouTube serves captions to the build server (often it does not)
+max_transcripts = 40       # new videos transcribed per run
+channels = [
+  # several games
+  { name = "Alpha Investments", handle = "@AlphaInvestments", game = "" },
+  # One Piece
+  { name = "Kaizoku Ice TCG", handle = "@kaizokuicetcg", game = "one_piece" },
+  { name = "Daily Dose of One Piece TCG", game = "one_piece" },
+  { name = "banhmeow TCG", game = "one_piece" },
+  { name = "Legend Collects", game = "one_piece" },
+  { name = "TCG Buds", game = "one_piece" },
+  { name = "StrawHatBrother", game = "one_piece" },
+  { name = "Chasing Cardboard", game = "" },
+  # Pokemon
+  { name = "Danny Phantump", id = "UCcWWKSAKzPkwGCr7B7QJ1hA", game = "pokemon" },
+  { name = "Pokebeard", game = "pokemon" },
+  { name = "Nostalgia Nomics", game = "pokemon" },
+  { name = "smpratte", game = "pokemon" },
+  { name = "PokeRev", game = "pokemon" },
+  { name = "CollectPokemon", game = "pokemon" },
+  # Magic
+  { name = "MTG Fast Finance", game = "magic" },
+  { name = "Tolarian Community College", game = "magic" },
+  { name = "MTGGoldfish", game = "magic" },
+  # Sports cards (no real sports prices are loaded yet, so these only count once they are)
+  { name = "Sports Card Investor", handle = "@sportscardinvestor", game = "sports" },
+  { name = "American Arbitrage", game = "sports" },
+  { name = "SlabStox", game = "sports" },
+  { name = "Cardboard Profit", game = "sports" },
+  { name = "Slabnomics", game = "sports" },
 ]
 
 [rss]                      # public feeds the sites publish themselves
