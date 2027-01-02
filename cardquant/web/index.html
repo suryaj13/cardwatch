@@ -254,6 +254,9 @@ const n0 = v => !has(v) ? "–" : Math.round(v).toLocaleString("en-US");
 const words = k => String(k).replace(/_/g, " ");
 const SUBS = [["hard_to_move", "Hard to move"], ["demand_is_real", "Real demand"], ["easy_to_sell", "Easy to sell"], ["price_is_steady", "Steady price"]];
 const VIEWS = [["screen", "Screener"], ["movers", "Movers"], ["buys", "Would buy"], ["callouts", "Callouts"], ["creators", "Creator picks"], ["collection", "Import collection"], ["record", "Track record"], ["method", "How it scores"]];
+/* The menu shows the sections people use. The rest (would buy, callouts, track record, how it scores) still open
+   from their links and from the front page; they are just not in the menu. */
+const NAV = ["screen", "movers", "creators", "collection"];
 const TYPE = {single: "Single", pack: "Pack", box: "Box", case: "Case", sealed: "Sealed"};
 
 const S = {snap: null, cards: [], byId: {}, sig: {}, games: [], health: {}, scorecard: null, method: null, simulated: false,
@@ -502,7 +505,7 @@ function draw(v) {
   S.back = v; Track.view(v);
   const pushed = Object.values(S.sig).filter(g => g.pump_score >= 35).length, buys = Object.values(S.sig).filter(g => g.would_buy).length;
   const counts = {screen: S.cards.length, buys};
-  $("#nav").innerHTML = VIEWS.map(([k, t]) => `<a href="#${k}" ${k === v ? 'aria-current="page"' : ""}>${t}${k in counts ? `<span class="count">${counts[k]}</span>` : ""}</a>`).join("");
+  $("#nav").innerHTML = VIEWS.filter(([k]) => NAV.includes(k)).map(([k, t]) => `<a href="#${k}" ${k === v ? 'aria-current="page"' : ""}>${t}${k in counts ? `<span class="count">${counts[k]}</span>` : ""}</a>`).join("");
   const src = S.health.source;
   $("#railfoot").innerHTML = `Scored ${esc(S.cards[0]?.asof || "")}${src ? `<br>Prices: <a href="${esc(src.url)}" target="_blank" rel="noopener noreferrer" style="color:inherit">${esc(src.name)}</a>, ${esc(src.updated)}` : ""}${S.snap ? `<br>Saved copy <button type="button" class="btn quiet" id="latest" style="padding:2px 8px;font-size:inherit">Get latest</button>` : ""}<br>Evidence, not financial advice.${Track.shown() ? `<br>Visits are counted without names. <button type="button" class="btn quiet" id="usage" style="padding:2px 8px;font-size:inherit">${Track.off() ? "Turn on" : "Turn off"}</button>` : ""}`;
   if ($("#usage")) $("#usage").onclick = () => { Track.set(!Track.off()); draw(v); };
