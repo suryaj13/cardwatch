@@ -221,6 +221,99 @@ async function api(path, opts) {
 const soft = async path => { try { return await api(path); } catch (e) { return null; } };
 const once = (key, fn) => S.cache[key] ?? (S.cache[key] = fn());
 
+/* usage:start  Anonymous usage counts, so it is possible to see how many people use the site and where they came from.
+   Rows go to one insert-only table (supabase/schema.sql): the site can add rows and cannot read, change or delete them.
+   Each row carries a random id for this browser, a random id for this page load, an event name and a few small values.
+   What never goes: a collection's contents or costs, names, emails, full addresses. Blank url or key = nothing is sent.
+   Nothing is sent from a local copy (localhost, a file), from automated browsers, or once someone turns it off. */
+const USAGE_DB = {
+  url: "https://bwllmatstrqbvibxslop.supabase.co",           // https://YOUR-PROJECT.supabase.co
+  key: "sb_publishable_JJ0dzYIj_Cq3zH4MGE6bVQ_-BvzNg3d",      // the publishable (anon) key, never a service key
+  table: "card_events",
+};
+const Usage = (() => {
+  const EVENTS = ["visit", "view", "search", "filter", "card_view", "collection_import", "outbound_click", "watch", "export"];
+  const short = (v, n) => (v == null || v === "" ? null : String(v).slice(0, n));
+  const host = u => { try { return new URL(u).host.replace(/^www\./, ""); } catch (e) { return null; } };
+  /* Where a visit came from: ?src=reddit-onepiece (or utm_source), and the referring site's host. Never a full address. */
+  function visitProps({loc = "", ref = "", width = 0, count = 1} = {}) {
+    let q = new URLSearchParams();
+    try { q = new URL(loc).searchParams; } catch (e) {}
+    let from = ref ? host(ref) : null;
+    if (from && from === host(loc)) from = null;             // a reload of the site itself is not a referral
+    return {source: short(q.get("src") || q.get("utm_source"), 40), medium: short(q.get("utm_medium"), 40), campaign: short(q.get("utm_campaign"), 40),
+      referrer: from, screen: width ? (width < 700 ? "phone" : width < 1100 ? "tablet" : "desktop") : null, visit_no: Number.isFinite(+count) ? +count : null};
+  }
+  /* One thing someone did -> one row, or null for a name the table does not take. Values are kept small. */
+  function row(name, props, {device, visit, app, at = Date.now()}) {
+    if (!EVENTS.includes(name)) return null;
+    const clean = {};
+    for (const [k, v] of Object.entries(props || {})) {
+      if (v == null || v === "") continue;
+      clean[k.slice(0, 24)] = typeof v === "number" ? (Number.isFinite(v) ? Math.round(v * 100) / 100 : null) : typeof v === "boolean" ? v : short(v, 80);
+    }
+    return {device, visit, app, name, at: new Date(at).toISOString(), props: clean};
+  }
+  /* What changed between two filter states: a search when the typed name changed, a filter when anything else did. */
+  function filterEvents(prev, f, results) {
+    const out = [], q = (f.q || "").trim().toLowerCase();
+    if (q.length >= 2 && q !== (prev.q || "").trim().toLowerCase()) out.push(["search", {q, results}]);
+    const keys = ["game", "type", "pump", "grade", "set", "rarity", "score", "min", "max", "watch"];
+    const changed = keys.filter(k => String(f[k] ?? "") !== String(prev[k] ?? "") && f[k] !== "" && f[k] !== false);
+    if (changed.length) out.push(["filter", {changed: changed.join(","), game: f.game, type: f.type, looks: f.pump, grade: f.grade, set: f.set, results}]);
+    return out;
+  }
+  const isBot = (ua, webdriver) => !!webdriver || /bot|crawl|spider|headless|lighthouse|preview|monitor/i.test(ua || "");
+  const isLocal = h => !h || h === "localhost" || h === "[::1]" || /^127\./.test(h) || /^192\.168\.|^10\./.test(h);
+  return {EVENTS, visitProps, row, filterEvents, isBot, isLocal};
+})();
+/* usage:end */
+const Track = (() => {
+  const K = {device: "cardwatch.device", visits: "cardwatch.visits", mode: "cardwatch.usage"};
+  const get = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+  const put = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
+  const configured = !!(USAGE_DB.url && USAGE_DB.key);
+  const dev = get(K.mode) === "dev";                         // set by hand to try it on a local copy; those rows are marked and left out of the counts
+  const local = Usage.isLocal(location.hostname) || location.protocol === "file:";
+  const on = () => configured && get(K.mode) !== "off" && crypto.randomUUID && (dev || (!local && !Usage.isBot(navigator.userAgent, navigator.webdriver)));
+  const visit = crypto.randomUUID ? crypto.randomUUID() : null, app = dev ? "dev" : "web-1";
+  let queue = [], timer = 0, busy = false, fails = 0, lastView = null, lastF = null, ftimer = 0;
+  const device = () => { let d = get(K.device); if (!d) { d = crypto.randomUUID(); put(K.device, d); } return d; };
+  const later = ms => { clearTimeout(timer); timer = setTimeout(flush, ms); };
+  function track(name, props) {
+    if (!on() || queue.length > 300) return;
+    const r = Usage.row(name, props, {device: device(), visit, app});
+    if (r) { queue.push(r); later(name === "visit" ? 1200 : 3000); }
+  }
+  async function flush(last) {
+    if (busy || !queue.length || fails >= 3) return;
+    busy = true;
+    const batch = queue.slice(0, 50);
+    try {
+      const res = await fetch(`${USAGE_DB.url.replace(/\/$/, "")}/rest/v1/${USAGE_DB.table}`, {method: "POST", keepalive: !!last && batch.length <= 10,
+        headers: {"Content-Type": "application/json", apikey: USAGE_DB.key, Authorization: `Bearer ${USAGE_DB.key}`, Prefer: "return=minimal"}, body: JSON.stringify(batch)});
+      if (!res.ok) throw new Error(String(res.status));
+      queue = queue.filter(r => !batch.includes(r)); fails = 0;
+    } catch (e) { fails++; }
+    busy = false;
+    if (queue.length && fails < 3) later(fails ? 15000 : 400);
+  }
+  addEventListener("pagehide", () => flush(true));
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flush(true); });
+  return {
+    track, flush, configured, shown: () => configured && (dev || !local), off: () => get(K.mode) === "off",
+    set: off => { if (off) { queue = []; put(K.mode, "off"); } else { try { localStorage.removeItem(K.mode); } catch (e) {} } },
+    visit() { const n = (+get(K.visits) || 0) + 1; put(K.visits, String(n)); track("visit", Usage.visitProps({loc: location.href, ref: document.referrer, width: innerWidth, count: n})); },
+    view(v) { if (v !== lastView) { lastView = v; track("view", {view: v}); } },
+    /* Filters change on every keystroke, so wait until they settle and send what changed since the last send. */
+    filters(f, results) {
+      if (!lastF) { lastF = {...f}; return; }
+      clearTimeout(ftimer);
+      ftimer = setTimeout(() => { for (const [n, p] of Usage.filterEvents(lastF, f, results())) track(n, p); lastF = {...f}; }, 1800);
+    },
+  };
+})();
+
 async function boot() {
   try { const r = await fetch("snapshot.json"); if (r.ok) S.snap = await r.json(); } catch (e) {}
   try {
@@ -241,6 +334,7 @@ async function boot() {
       <p>Load data and score it, then reload this page:</p><p><code>cardwatch simulate --db market.db</code> or <code>cardwatch ingest DIR --db market.db</code>, then <code>cardwatch run --db market.db</code></p></div>`;
     return;
   }
+  Track.visit();
   const restore = d => { if (d && d.f) Object.assign(S.f, d.f); addEventListener("hashchange", route); route(); };
   window.claude?.hot?.snapshot(() => ({f: S.f}));
   window.claude?.hot?.ready ? window.claude.hot.ready(restore) : restore(window.claude?.hot?.data ?? {});
@@ -260,12 +354,13 @@ function route() {
 }
 const linkId = id => String(id).replace(/[^A-Za-z0-9-]/g, "-");
 function draw(v) {
-  S.back = v;
+  S.back = v; Track.view(v);
   const pushed = Object.values(S.sig).filter(g => g.pump_score >= 35).length, buys = Object.values(S.sig).filter(g => g.would_buy).length;
   const counts = {screen: S.cards.length, buys};
   $("#nav").innerHTML = VIEWS.map(([k, t]) => `<a href="#${k}" ${k === v ? 'aria-current="page"' : ""}>${t}${k in counts ? `<span class="count">${counts[k]}</span>` : ""}</a>`).join("");
   const src = S.health.source;
-  $("#railfoot").innerHTML = `Scored ${esc(S.cards[0]?.asof || "")}${src ? `<br>Prices: <a href="${esc(src.url)}" target="_blank" rel="noopener noreferrer" style="color:inherit">${esc(src.name)}</a>, ${esc(src.updated)}` : ""}${S.snap ? `<br>Saved copy <button type="button" class="btn quiet" id="latest" style="padding:2px 8px;font-size:inherit">Get latest</button>` : ""}<br>Evidence, not financial advice.`;
+  $("#railfoot").innerHTML = `Scored ${esc(S.cards[0]?.asof || "")}${src ? `<br>Prices: <a href="${esc(src.url)}" target="_blank" rel="noopener noreferrer" style="color:inherit">${esc(src.name)}</a>, ${esc(src.updated)}` : ""}${S.snap ? `<br>Saved copy <button type="button" class="btn quiet" id="latest" style="padding:2px 8px;font-size:inherit">Get latest</button>` : ""}<br>Evidence, not financial advice.${Track.shown() ? `<br>Visits are counted without names. <button type="button" class="btn quiet" id="usage" style="padding:2px 8px;font-size:inherit">${Track.off() ? "Turn on" : "Turn off"}</button>` : ""}`;
+  if ($("#usage")) $("#usage").onclick = () => { Track.set(!Track.off()); draw(v); };
   if ($("#latest")) $("#latest").onclick = async e => {   // the site is rebuilt once a day; this skips the browser's cached copy
     e.target.disabled = true; e.target.textContent = "Checking…";
     try { await fetch("snapshot.json", {cache: "reload"}); } catch (err) {}
@@ -294,12 +389,16 @@ document.addEventListener("click", e => {
   const b = e.target.closest("[data-star]"); if (!b) return;
   e.preventDefault(); e.stopPropagation();
   const id = b.dataset.star; watch.has(id) ? watch.delete(id) : watch.add(id);
+  Track.track("watch", {card: id, on: watch.has(id), total: watch.size});
   try { localStorage.setItem("cardwatch.watch", JSON.stringify([...watch])); } catch (err) {}
   document.querySelectorAll(`[data-star="${CSS.escape(id)}"]`).forEach(x => { x.textContent = watch.has(id) ? "★" : "☆"; x.setAttribute("aria-pressed", watch.has(id)); });
   const w = $("#f-watch"); if (w) w.textContent = `★ Watchlist ${watch.size}`;
 }, true);
 const bar = v => !has(v) ? `<span class="muted">no data</span>` : `<div class="bar" role="img" aria-label="${Math.round(v)} out of 100"><i style="width:${Math.max(0, Math.min(100, v))}%"></i></div>`;
 document.addEventListener("click", e => {
+  const x = e.target.closest("a.ext");
+  if (x) { let site = null; try { site = new URL(x.href).host.replace(/^www\./, ""); } catch (err) {}
+    Track.track("outbound_click", {card: x.closest("tr.row")?.dataset.id || S.openId, kind: x.textContent.startsWith("Official") ? "official" : "listing", site}); return; }
   const o = e.target.closest("[data-open]");
   if (o) { e.preventDefault(); openAsset(o.dataset.open); return; }
   const row = e.target.closest("tr.row");
@@ -350,7 +449,7 @@ async function vScreen(el) {
       && looks(c.card_id, f.pump) && (f.min === "" || c.clean_price >= +f.min) && (f.max === "" || c.clean_price <= +f.max)
       && (!f.set || c.set_code === f.set) && (!f.rarity || c.rarity === f.rarity) && (!f.watch || watch.has(c.card_id)));
     rows.sort((a, b) => { const x = col[2](a), y = col[2](b); return (!has(x) ? 1 : !has(y) ? -1 : typeof x === "string" ? x.localeCompare(y) * -f.dir : (x - y)) * f.dir; });
-    S.lastRows = rows;
+    S.lastRows = rows; Track.filters(f, () => S.lastRows.length);
     const out = $("#screen-out");
     if (!rows.length) { out.innerHTML = `<div class="empty">No assets match these filters. Widen the price range or clear the filters.</div>`; return; }
     const why = f.pump && f.pump !== "clean", span = COLS.length + (hasLinks() ? 1 : 0);
@@ -367,6 +466,7 @@ async function vScreen(el) {
     const lines = [head.join(",")].concat(S.lastRows.map(c => [c.card_id, c.name, c.game, c.set_code, c.rarity, c.product_type, c.grade, c.overall, c.clean_price,
       has(c.metrics?.return_30d) ? Math.expm1(c.metrics.return_30d).toFixed(4) : "", S.sig[c.card_id]?.pump_score ?? "", S.sig[c.card_id]?.pump_label ?? "",
       (c.links || []).find(l => l.kind === "listing")?.url || ""].map(q).join(",")));
+    Track.track("export", {rows: S.lastRows.length});
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([lines.join("\n")], {type: "text/csv"})); a.download = `cardwatch-${S.cards[0]?.asof || "export"}.csv`;
     document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
@@ -693,7 +793,7 @@ async function vCollection(el) {
         let next;
         try { next = Grade.csv(text, S.cards, cfg); } catch (err) { return draw("Could not read that CSV: " + err.message); }
         if (!next.holdings.length) return draw(empty(next));
-        rep = next; mine = true;
+        rep = next; mine = true; Track.track("collection_import", {holdings: next.holdings.length, unmatched: next.unmatched?.length, grade: next.grade, where: "browser"});
         try { localStorage.setItem("cardwatch.collection.csv", text); } catch (err) {}
         return draw();
       }
@@ -702,7 +802,7 @@ async function vCollection(el) {
         const next = await api(pid ? `/portfolios/${pid}` : "/portfolios", {method: pid ? "PUT" : "POST", body: text});
         pid = next.portfolio_id; try { localStorage.setItem("cardwatch.portfolio", pid); } catch (err) {}
         if (!next.holdings.length) return draw(empty(next));
-        rep = next; draw();
+        rep = next; Track.track("collection_import", {holdings: next.holdings.length, unmatched: next.unmatched?.length, grade: next.grade, where: "server"}); draw();
       } catch (err) { draw(err.message); }
     };
     if ($("#c-del")) $("#c-del").onclick = async () => {
@@ -771,6 +871,7 @@ async function openAsset(id) {
   const box = $("#sheet-in");
   box.innerHTML = `<div class="sheet-top"><div class="id">${slab(c.grade, true)}<div><h2 id="sheet-title">${esc(c.name)}</h2><div class="muted">${tagline(c)}${c.subject ? " / " + esc(c.subject) : ""}</div>
     <div class="muted">Score ${c.overall.toFixed(0)}, ${c.percentile >= 99 ? "the top of its market" : `higher than ${c.percentile}% of its market`}</div></div></div><span style="white-space:nowrap">${star(id)} <button class="btn quiet" data-link>Copy link</button> <button class="btn quiet" data-close>Close</button></span></div><p class="muted">Loading…</p>`;
+  if (S.openId !== id) Track.track("card_view", {card: id, game: c.game_key, type: c.product_type, grade: c.grade, from: S.back});
   S.openId = id;
   if (location.hash !== "#asset-" + linkId(id)) history.replaceState(null, "", "#asset-" + linkId(id));
   if (!sheet.open) sheet.showModal();

@@ -274,6 +274,44 @@ looked like for each score band. A useful score shows smaller swings and fewer s
 
 **Scorecard** (`scorecard.py`): giveback = share of the spike gone 30 days later, measured on the clean price.
 
+## Who is using it
+
+The hosted page counts visits and what people do, so it is possible to see how many people use the site, how many
+come back, and which link sent them. Rows go to one insert-only table in Supabase (`supabase/schema.sql`): the page
+can add rows and cannot read, change or delete them.
+
+| Event | Sent when | Holds |
+|---|---|---|
+| `visit` | the page loads | the `?src=` tag (or `utm_source`), the referring site's host, phone/tablet/desktop |
+| `view` | a section is opened | which section |
+| `search` | a name is typed in the screener | the text, how many results |
+| `filter` | a screener filter is picked | which filters, how many results |
+| `card_view` | an asset is opened | its id, game, type, grade |
+| `collection_import` | a collection is graded | how many holdings matched and the grade, never the contents or costs |
+| `outbound_click` | a link to the official page or a listing is followed | the asset, the site |
+| `watch`, `export` | a watchlist star, a CSV download | the asset, the row count |
+
+Every row carries a random id for the browser and one for the page load. No names, emails or full addresses.
+Nothing is sent from a local copy (`localhost`, a file), from automated browsers, or after someone presses
+"Turn off" in the corner of the page.
+
+Tag each link you post so the source shows up: `https://suryaj13.github.io/cardwatch/?src=reddit-onepiece`.
+
+Read the numbers in the Supabase SQL editor:
+
+```sql
+select * from card_totals;        -- visitors, users (did at least one thing), returning, graded a collection
+select * from card_daily;         -- the same per day, with new visitors
+select * from card_sources;       -- per ?src= tag or referring site
+select * from card_top_assets;    -- what gets opened
+select * from card_top_searches;  -- what gets typed
+```
+
+A browser id counts devices, not people: someone on a phone and a laptop is two. To try it on a local copy, run
+`localStorage.setItem("cardwatch.usage", "dev")` in the console and reload; those rows are marked `dev` and left
+out of every view. To point it at another project, run `supabase/schema.sql` there and change `USAGE_DB` in
+`cardwatch/web/index.html`. Blank values send nothing.
+
 ## API
 
     GET /cards?q=&sort=overall&order=desc&limit=50&offset=0
