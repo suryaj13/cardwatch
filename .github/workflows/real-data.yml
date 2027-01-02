@@ -31,7 +31,8 @@ jobs:
           python-version: "3.12"
           cache: pip
 
-      - run: pip install -e ".[data]"
+      # the site export drives the app through Starlette's test client, which needs httpx (httpx2 on newer Starlette)
+      - run: pip install -e ".[data,dev]" && (pip install httpx2 || true)
 
       - name: Bring back the stored catalog and price history
         run: |
