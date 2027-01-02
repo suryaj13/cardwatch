@@ -203,3 +203,29 @@ def test_a_channel_that_is_dropped_or_was_the_wrong_one_is_forgotten(tmp_path):
     assert sorted(src.retired) == sorted([channel_key("UC_wrong"), channel_key("UC_old")])
     assert set(json.loads(cache.read_text())) == {"@good", "_transcribed"}      # the wrong match is not kept
     assert {d["name"]: d["ok"] for d in src.details} == {"Good Calls": True, "MTG Fast Finance": False}
+
+
+def test_a_day_without_quota_keeps_the_channels_and_what_they_returned(tmp_path):
+    class Quota(FakeTube):
+        def __init__(self, block):
+            super().__init__(); self.block = block
+
+        def __call__(self, path, params):
+            if path in self.block and not (path == "search" and params.get("type") == "channel"):
+                raise RuntimeError("429 Too Many Requests")
+            return super().__call__(path, params)
+    kw = dict(channels=CHANNELS[:2], queries=[{"q": "one piece", "game": "one_piece"}], cache=str(tmp_path / "ch.json"))
+    first = YouTubeSource(get=Quota(set()), **kw); first.fetch(day(14))
+    assert all(d["ok"] and not d.get("stale") for d in first.details)
+    # searches are out of quota: the channels' videos are still returned
+    src = YouTubeSource(get=Quota({"search"}), **kw)
+    df = src.fetch(day(14))
+    assert set(df["post_id"]) == {"v1", "v2", "v4"} and src.failed == ["one piece: RuntimeError"]
+    assert all(d["ok"] and not d.get("stale") for d in src.details)
+    # everything is out of quota: nothing new, but the channels are still followed, so their stored videos keep counting
+    src = YouTubeSource(get=Quota({"search", "playlistItems", "videos", "channels"}), **kw)
+    df = src.fetch(day(14))
+    assert df.empty and [(d["name"], d["ok"], d["stale"], d["key"]) for d in src.details] == [
+        ("Good Calls", True, "RuntimeError", channel_key("UC_good")), ("Hype Zone", True, "RuntimeError", channel_key("UC_hype"))]
+    linked, _, rep = collect({}, CARDS, day(14), sources={"youtube": src})
+    assert [r for r in rep if r["source"] == "youtube"][0]["ok"]

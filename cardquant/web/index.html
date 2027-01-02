@@ -97,7 +97,7 @@ tbody tr.row{cursor:pointer}tbody tr.row:hover{background:var(--paper)}
 .pill.not{background:var(--bad-soft);color:var(--bad)}
 .ext{color:var(--accent);text-decoration:underline;text-underline-offset:2px;white-space:nowrap;font-size:.87rem}
 .ext+.ext{margin-left:14px}.ext.stack{display:block;margin:0}.linkrow{margin-top:8px;display:flex;flex-wrap:wrap;gap:2px 14px}.linkrow .ext{margin:0;white-space:normal}
-.assetrow{display:flex;align-items:center;gap:10px}.thumb{width:34px;height:47px;flex:none;object-fit:contain;border-radius:3px;background:var(--paper)}
+.assetrow{display:flex;align-items:center;gap:10px}.face{width:34px;height:34px;flex:none;border-radius:50%;object-fit:cover;background:var(--raise)}.still{width:96px;height:54px;flex:none;object-fit:cover;border-radius:5px;display:block;background:var(--raise)}.thumb{width:34px;height:47px;flex:none;object-fit:contain;border-radius:3px;background:var(--paper)}
 .cardpic{float:right;margin:0 0 12px 18px;width:200px;max-width:42%}.cardpic img{width:100%;border-radius:8px;display:block;background:var(--surface)}.cardpic figcaption{font-size:.75rem;color:var(--muted);margin-top:4px}
 .star{all:unset;cursor:pointer;font-size:1.15rem;line-height:1;color:var(--muted);padding:2px 4px;border-radius:4px}.star[aria-pressed=true]{color:var(--warn)}.star:focus-visible{outline:2px solid var(--accent)}
 .btn.quiet[aria-pressed=true]{background:var(--ink);color:var(--surface)}
@@ -694,7 +694,9 @@ async function vCreators(el) {
   if (!r || r.detail || !r.channels) { el.innerHTML = h + `<div class="empty">No channels have been read yet. They are listed in <code>sentiment.toml</code> and read by the daily build, which needs a YouTube API key.</div>`; return; }
   const H = r.horizons.map(String);
   const ex = s => !s || !s.calls ? `<span class="muted">–</span>` : `<span class="${s.mean_excess > 0 ? "" : "bad"}">${pct(s.mean_excess, 1, true)}</span><span class="sub"> ${s.calls} calls, ${pct(s.beat_market)} beat the middle asset</span>`;
-  const row = c => `<tr><td>${c.url ? `<a class="ext" href="${esc(c.url)}" target="_blank" rel="noopener noreferrer">${esc(c.channel)}</a>` : `<strong>${esc(c.channel)}</strong>`}${c.title && c.title !== c.channel ? `<span class="sub"><br>${esc(c.title)}</span>` : ""}</td>
+  const face = c => c.picture ? `<img class="face" src="${esc(c.picture)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : `<span class="face none"></span>`;
+  const still = u => { const m = /[?&]v=([\w-]{6,})/.exec(u || ""); return m ? `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer" title="Watch the video"><img class="still" src="https://i.ytimg.com/vi/${esc(m[1])}/mqdefault.jpg" alt="The video that named it" loading="lazy" referrerpolicy="no-referrer" onerror="this.closest('a').remove()"></a>` : ""; };
+  const row = c => `<tr><td><span class="assetrow">${c.channel === r.overall.channel ? "" : face(c)}<span>${c.url ? `<a class="ext" href="${esc(c.url)}" target="_blank" rel="noopener noreferrer">${esc(c.channel)}</a>` : `<strong>${esc(c.channel)}</strong>`}${c.title && c.title !== c.channel ? `<span class="sub"><br>${esc(c.title)}</span>` : ""}${c.not_refreshed ? `<span class="sub"><br>not refreshed today</span>` : ""}</span></span></td>
     <td class="num">${n0(c.assets_named)}</td>${H.map(k => `<td>${ex(c.horizons[k])}</td>`).join("")}
     <td>${esc(c.horizons[H[1]]?.verdict || "")}${c.gives_back ? `<span class="sub"><br>early rise is given back by ${H[H.length - 1]} days</span>` : ""}</td></tr>`;
   const chip = f => f.pump_label === "pumped" || f.pump_label === "frothy" ? `<span class="pill ${esc(f.pump_label)}">${esc(f.pump_label)}</span>` : "";
@@ -704,7 +706,7 @@ async function vCreators(el) {
     ${r.not_found.length ? `<p class="muted">Not read: ${r.not_found.map(x => esc(x.name)).join(", ")}.</p>` : ""}
     <h2>Named for the first time in the last ${r.fresh_days} days</h2>` +
     (r.fresh.length ? `<div class="tablewrap"><table><thead><tr><th>Asset</th><th>First named</th><th>By</th><th class="num">Since then</th><th class="num">Score</th><th>Check</th></tr></thead>
-    <tbody>${r.fresh.map(f => `<tr class="row" data-id="${esc(f.card_id)}"><td>${assetBtn(f.card_id, f.name, esc(f.game))}</td><td>${esc(f.first_named)} <a class="ext" href="${esc(f.url)}" target="_blank" rel="noopener noreferrer">video</a></td>
+    <tbody>${r.fresh.map(f => `<tr class="row" data-id="${esc(f.card_id)}"><td>${assetBtn(f.card_id, f.name, esc(f.game))}</td><td><span class="assetrow">${still(f.url)}<span>${esc(f.first_named)}<br><a class="ext" href="${esc(f.url)}" target="_blank" rel="noopener noreferrer">video</a></span></span></td>
       <td>${f.channels.map(esc).join(", ")}${f.proven_channels.length ? `<span class="sub"><br>${f.proven_channels.length} with a record of beating the market</span>` : ""}</td>
       <td class="num">${pct(f.change_since_named, 0, true)}</td><td class="num">${has(f.overall) ? f.overall.toFixed(0) : "–"}</td><td>${chip(f)} ${f.notes.map(esc).join("; ")}</td></tr>`).join("")}</tbody></table></div>`
       : `<div class="empty">No asset we track was named for the first time in this window.</div>`) +

@@ -342,6 +342,13 @@ class YouTubeSource:
         """A channel's id, title and uploads playlist. Looked up once, then read from the cache file."""
         want = ch.get("id") or ch.get("handle") or ch["name"]
         if want in known:
+            if "picture" not in known[want]:                         # remembered before pictures were kept: one cheap lookup by id
+                try:
+                    got = self._call("channels", part="snippet", id=known[want]["id"]).get("items", [])
+                    thumbs = got[0]["snippet"].get("thumbnails", {}) if got else {}
+                    known[want]["picture"] = (thumbs.get("medium") or thumbs.get("default") or {}).get("url")
+                except Exception:
+                    pass
             return known[want]
         if ch.get("id"):
             items = self._call("channels", part="snippet,contentDetails", id=ch["id"]).get("items", [])
@@ -353,8 +360,10 @@ class YouTubeSource:
             items = self._call("channels", part="snippet,contentDetails", id=found[0]["id"]["channelId"]).get("items", []) if found else []
         if not items:
             return None
+        thumbs = items[0]["snippet"].get("thumbnails", {})
         known[want] = {"id": items[0]["id"], "title": items[0]["snippet"]["title"],
-                       "uploads": items[0]["contentDetails"]["relatedPlaylists"]["uploads"]}
+                       "uploads": items[0]["contentDetails"]["relatedPlaylists"]["uploads"],
+                       "picture": (thumbs.get("medium") or thumbs.get("default") or {}).get("url")}
         return known[want]
 
     def _uploads(self, playlist, since):
@@ -386,7 +395,14 @@ class YouTubeSource:
                 self.retired.append(channel_key(known.pop(want)["id"]))
         start = min(pd.Timestamp(since), pd.Timestamp.now().normalize() - pd.Timedelta(days=self.channel_days)).strftime("%Y-%m-%d")
         rows, details, budget = [], [], self.max_transcripts
+
+        def detail(ch, info, **more):
+            return {"name": ch["name"], "title": info["title"], "id": info["id"], "key": channel_key(info["id"]),
+                    "game": ch.get("game") or None, "url": f"https://www.youtube.com/channel/{info['id']}",
+                    "picture": info.get("picture"), "ok": True, **more}
+
         for ch in self.channels:
+            info = None
             try:
                 info = self._resolve(ch, known)
                 if not info:
@@ -401,11 +417,12 @@ class YouTubeSource:
                         said = self._transcript(vid); budget -= 1; seen.add(vid); heard += bool(said)
                     rows.append(("youtube", vid, when, info["id"], f"{title} {desc} {said}", ch.get("game") or None,
                                  f"https://www.youtube.com/watch?v={vid}", views.get(vid, 0)))
-                details.append({"name": ch["name"], "title": info["title"], "id": info["id"], "key": channel_key(info["id"]),
-                                "game": ch.get("game") or None, "url": f"https://www.youtube.com/channel/{info['id']}",
-                                "ok": True, "videos": len(vids), "transcripts": heard})
+                details.append(detail(ch, info, videos=len(vids), transcripts=heard))
             except Exception as e:                                   # one channel must not sink the others
-                details.append({"name": ch["name"], "ok": False, "error": f"{type(e).__name__}: {e}"})
+                if info:                                             # known from an earlier day: its stored videos still count
+                    details.append(detail(ch, info, videos=None, transcripts=0, stale=f"{type(e).__name__}"))
+                else:
+                    details.append({"name": ch["name"], "ok": False, "error": f"{type(e).__name__}: {str(e)[:120]}"})
         if cache:
             cache.parent.mkdir(parents=True, exist_ok=True)
             cache.write_text(json.dumps({**known, "_transcribed": sorted(seen)[-5000:]}, indent=1))
@@ -418,10 +435,17 @@ class YouTubeSource:
         rows = self._from_channels(since) if self.channels else []
         have = {r[1] for r in rows}
         after = pd.Timestamp(since).strftime("%Y-%m-%dT00:00:00Z")
+        self.failed = []
         for q in self.queries:
-            items = self._call("search", part="snippet", q=q["q"], type="video", order="date", publishedAfter=after,
-                               maxResults=self.max_results).get("items", [])
-            views = self._views([i["id"]["videoId"] for i in items])
+            try:
+                items = self._call("search", part="snippet", q=q["q"], type="video", order="date", publishedAfter=after,
+                                   maxResults=self.max_results).get("items", [])
+                views = self._views([i["id"]["videoId"] for i in items])
+            except Exception as e:                                   # usually the day's search quota: keep everything else
+                self.failed.append(f"{q['q']}: {type(e).__name__}")
+                if not rows and not self.channels:
+                    raise
+                continue
             for i in items:
                 sn, vid = i["snippet"], i["id"]["videoId"]
                 if vid in have:                                      # already read from its channel, with more detail
@@ -536,7 +560,8 @@ def collect(config, cards, since, scorer=tone_of, sources=None):
                 posts.append(df)
                 report.append({"source": name, "ok": True, "rows": int(len(df)), "kind": "posts",
                                **({"details": src.details} if getattr(src, "details", None) else {}),
-                               **({"retired": src.retired} if getattr(src, "retired", None) else {})})
+                               **({"retired": src.retired} if getattr(src, "retired", None) else {}),
+                               **({"failed": src.failed} if getattr(src, "failed", None) else {})})
         except Exception as e:                                       # one bad source must not sink the run
             report.append({"source": name, "ok": False, "error": f"{type(e).__name__}: {e}"})
     raw = pd.concat(posts, ignore_index=True) if posts else pd.DataFrame(columns=POST_COLS)
