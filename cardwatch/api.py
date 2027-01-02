@@ -57,15 +57,20 @@ HISTORY_COLS = ["date", "clean_price", "naive_price", "market", "confidence", "l
                 "mentions", "unique_authors", "tone", "deck_share", "graded_total"]
 
 
+def _loads(text):
+    """json.loads, with NaN and Infinity read as missing: a stored score part can be undefined, and JSON has no NaN."""
+    return json.loads(text, parse_constant=lambda _: None)
+
+
 def _records(df):
-    return json.loads(df.to_json(orient="records"))
+    return _loads(df.to_json(orient="records"))
 
 
 def _score_row(r):
-    r["components"] = json.loads(r["components"])
-    r["flags"] = json.loads(r["flags"])
-    r["metrics"] = json.loads(r["metrics"])
-    r["case"] = json.loads(r["case"])
+    r["components"] = _loads(r["components"])
+    r["flags"] = _loads(r["flags"])
+    r["metrics"] = _loads(r["metrics"])
+    r["case"] = _loads(r["case"])
     r["links"] = links_for(r)
     r["image"] = image_for(r)
     return r
@@ -75,7 +80,7 @@ def _signal_rows(df):
     out = _records(df)
     for r in out:
         for k in ("pump_reasons", "setups", "blockers"):
-            r[k] = json.loads(r[k])
+            r[k] = _loads(r[k])
         r["passes_filters"] = bool(r["passes_filters"]); r["would_buy"] = bool(r["would_buy"])
     return out
 
@@ -336,7 +341,7 @@ def create_app(db_path):
             c.close()
         out = _records(df)
         for r in out:
-            r["setups"] = json.loads(r["setups"])
+            r["setups"] = _loads(r["setups"])
         return out
 
     @app.get("/tuning")
@@ -467,7 +472,7 @@ def create_app(db_path):
             c.close()
         matched["cost_total"] = pd.to_numeric(matched["cost_total"], errors="coerce")
         return {"portfolio_id": pid, "name": row[0], "created": row[1],
-                **grade_portfolio(matched, scores, cards_, json.loads(row[2]))}
+                **grade_portfolio(matched, scores, cards_, _loads(row[2]))}
 
     @app.delete("/portfolios/{pid}")
     def delete_portfolio(pid: str):
