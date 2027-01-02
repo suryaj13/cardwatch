@@ -269,6 +269,10 @@ def main(argv=None):
         con = store.connect(a.db); cards = store.load(con, "cards")
         linked, interest, report = collect(cfg, cards, a.since, make_scorer(a.scorer))
         old = store.load(con, "posts") if store.has(con, "posts") else linked.iloc[:0]
+        gone = {k for r in report for k in r.get("retired", [])}           # channels that are no longer followed: forget their posts
+        if gone and len(old):
+            print(f"  dropped {int((old['source'].eq('youtube') & old['author'].isin(gone)).sum())} stored links from {len(gone)} channel(s) no longer followed")
+            old = old[~(old["source"].eq("youtube") & old["author"].isin(gone))]
         posts = pd.concat([old, linked], ignore_index=True).drop_duplicates(["source", "post_id", "card_id"], keep="last")
         store.save(con, "posts", posts)
         sent, per = aggregate(posts)

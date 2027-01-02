@@ -25,13 +25,13 @@ queries = [
 # prices, value and sealed product, not pack openings. `cardquant creators` then shows, per channel, what the assets
 # it named did afterwards, so a channel earns its place or loses it on the record. Edit freely.
 # Give "handle" (@name) or "id" (UC...) when you know it; with a name alone the channel is looked up once by search.
-# The first build prints the title of the channel each entry resolved to: check that list once.
+# A name search is only accepted when the channel's title matches the name; otherwise the entry is skipped and says so.
 channel_days = 120         # how far back a channel's uploads are read, so the record has history from day one
 transcripts = true         # also read what is said, when YouTube serves captions to the build server (often it does not)
 max_transcripts = 40       # new videos transcribed per run
 channels = [
   # several games
-  { name = "Alpha Investments", handle = "@AlphaInvestments", game = "" },
+  { name = "Alpha Investments", game = "" },
   # One Piece
   { name = "Kaizoku Ice TCG", handle = "@kaizokuicetcg", game = "one_piece" },
   { name = "Daily Dose of One Piece TCG", game = "one_piece" },
@@ -48,7 +48,7 @@ channels = [
   { name = "PokeRev", game = "pokemon" },
   { name = "CollectPokemon", game = "pokemon" },
   # Magic
-  { name = "MTG Fast Finance", game = "magic" },
+  { name = "MTGPrice", game = "magic" },                # home of the MTG Fast Finance podcast
   { name = "Tolarian Community College", game = "magic" },
   { name = "MTGGoldfish", game = "magic" },
   # Sports cards (no real sports prices are loaded yet, so these only count once they are)
