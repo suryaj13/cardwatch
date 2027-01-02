@@ -71,6 +71,8 @@ h3{font-weight:650;font-size:.95rem;margin:0 0 6px}
 .btn{border:1px solid var(--ink);background:var(--ink);color:var(--surface);border-radius:6px;padding:8px 14px;cursor:pointer;font-weight:600}
 .btn.quiet{background:none;color:var(--ink);border-color:var(--line)}
 .btn:disabled{opacity:.45;cursor:not-allowed}
+.whyrow td{padding-top:0;border-top:0}.whyrow ul{margin:0 0 6px 46px;padding-left:16px;color:var(--muted,inherit);font-size:.92em}
+.sites{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 0}.sites span{border:1px solid var(--line);border-radius:999px;padding:2px 10px;font-size:.9em}
 .tablewrap{background:var(--surface);border:1px solid var(--line);border-radius:8px;overflow-x:auto}
 table{border-collapse:collapse;width:100%;font-stretch:88%;font-size:.93rem}
 th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}
@@ -155,7 +157,7 @@ const pct = (v, d = 0, sign = false) => { if (!has(v)) return "–"; const t = (
 const n0 = v => !has(v) ? "–" : Math.round(v).toLocaleString("en-US");
 const words = k => String(k).replace(/_/g, " ");
 const SUBS = [["hard_to_move", "Hard to move"], ["demand_is_real", "Real demand"], ["easy_to_sell", "Easy to sell"], ["price_is_steady", "Steady price"]];
-const VIEWS = [["screen", "Screener"], ["movers", "Movers"], ["pushed", "Pushed prices"], ["buys", "Would buy"], ["callouts", "Callouts"], ["collection", "My collection"], ["record", "Track record"], ["method", "How it scores"]];
+const VIEWS = [["screen", "Screener"], ["movers", "Movers"], ["buys", "Would buy"], ["callouts", "Callouts"], ["collection", "Import collection"], ["record", "Track record"], ["method", "How it scores"]];
 const TYPE = {single: "Single", pack: "Pack", box: "Box", case: "Case", sealed: "Sealed"};
 
 const S = {snap: null, cards: [], byId: {}, sig: {}, games: [], health: {}, scorecard: null, method: null, simulated: false,
@@ -217,13 +219,14 @@ function route() {
     return;
   }
   if (sheet.open) { S.openId = null; sheet.close(); }
+  if (h === "pushed") { S.f.pump = "pushed"; S.f.sort = "pump"; S.f.dir = -1; history.replaceState(null, "", "#screen"); return draw("screen"); }   // old links
   draw(VIEWS.some(x => x[0] === h) ? h : "screen");
 }
 const linkId = id => String(id).replace(/[^A-Za-z0-9-]/g, "-");
 function draw(v) {
   S.back = v;
   const pushed = Object.values(S.sig).filter(g => g.pump_score >= 35).length, buys = Object.values(S.sig).filter(g => g.would_buy).length;
-  const counts = {screen: S.cards.length, pushed, buys};
+  const counts = {screen: S.cards.length, buys};
   $("#nav").innerHTML = VIEWS.map(([k, t]) => `<a href="#${k}" ${k === v ? 'aria-current="page"' : ""}>${t}${k in counts ? `<span class="count">${counts[k]}</span>` : ""}</a>`).join("");
   const src = S.health.source;
   $("#railfoot").innerHTML = `Scored ${esc(S.cards[0]?.asof || "")}${src ? `<br>Prices: <a href="${esc(src.url)}" target="_blank" rel="noopener noreferrer" style="color:inherit">${esc(src.name)}</a>, ${esc(src.updated)}` : ""}${S.snap ? `<br>Saved copy <button type="button" class="btn quiet" id="latest" style="padding:2px 8px;font-size:inherit">Get latest</button>` : ""}<br>Evidence, not financial advice.`;
@@ -234,7 +237,7 @@ function draw(v) {
   };
   const m = $("#main");
   m.innerHTML = notice() + `<div id="view"></div>`;
-  ({screen: vScreen, movers: vMovers, pushed: vPushed, buys: vBuys, callouts: vCallouts, collection: vCollection, record: vRecord, method: vMethod})[v]($("#view"))
+  ({screen: vScreen, movers: vMovers, buys: vBuys, callouts: vCallouts, collection: vCollection, record: vRecord, method: vMethod})[v]($("#view"))
     ?.catch?.(e => $("#view").innerHTML = `<div class="empty">${esc(e.message)}</div>`);
 }
 const notice = () => S.simulated ? `<div class="notice" role="note"><strong>Simulated market.</strong> Every asset, price and result on this page comes from the built-in simulator, to show how the tool works. None of it describes a real card or box.</div>`
@@ -281,6 +284,8 @@ async function vScreen(el) {
   S.cards.forEach(c => { const shown = S.po ? c.metrics?.market_today : c.naive_price; c._gap = has(shown) && c.clean_price ? shown / c.clean_price - 1 : null; });
   const f = S.f, games = (S.games || []).filter(g => g.cards);
   if (!S.cards.some(c => (!f.game || c.game_key === f.game) && c.set_code === f.set)) f.set = "";
+  const looks = (id, k) => { const g = S.sig[id]; return !k || (g && (k === "pushed" ? g.pump_score >= 35 : g.pump_label === k)); };
+  const pumpN = k => S.cards.filter(c => (!f.game || c.game_key === f.game) && looks(c.card_id, k)).length;
   const opts = (col, cur) => [...new Set(S.cards.filter(c => !f.game || c.game_key === f.game).map(c => c[col]).filter(Boolean))].sort()
     .map(v => `<option value="${esc(v)}" ${cur === v ? "selected" : ""}>${esc(v)}</option>`).join("");
   el.innerHTML = `<h1>Screener</h1>
@@ -288,13 +293,13 @@ async function vScreen(el) {
   <form class="filters" id="filters" onsubmit="return false">
     <div class="field wide">Game<div class="seg" id="f-game">${[{key: "", label: "All games", cards: S.cards.length}, ...games].map(g => `<button type="button" data-v="${esc(g.key)}" aria-pressed="${f.game === g.key}">${esc(g.label)} <span class="sub">${g.cards}</span></button>`).join("")}</div></div>
     <div class="field wide">Asset type<div class="seg" id="f-type">${[["", "All types"], ["single", "Singles"], ["sealed", "All sealed"], ["pack", "Packs"], ["box", "Boxes"]].map(([k, t]) => `<button type="button" data-v="${k}" aria-pressed="${f.type === k}">${t}</button>`).join("")}</div></div>
+    <div class="field wide">Price looks<div class="seg" id="f-pump">${[["", "Any"], ["clean", "Clean"], ["pushed", "Frothy or pumped"], ["frothy", "Frothy"], ["pumped", "Pumped"]].map(([k, t]) => `<button type="button" data-v="${k}" aria-pressed="${f.pump === k}">${t}${k ? ` <span class="sub">${pumpN(k)}</span>` : ""}</button>`).join("")}</div></div>
     <label class="field">Card name<input type="search" id="f-q" placeholder="Name, set or character" value="${esc(f.q)}"></label>
     <label class="field">Score at least<input type="number" id="f-score" min="0" max="100" step="5" placeholder="0" value="${esc(f.score)}"></label>
-    <details class="morefilters" ${innerWidth > 860 || f.set || f.rarity || f.grade || f.pump || f.min !== "" || f.max !== "" ? "open" : ""}><summary>More filters</summary><div class="filters" style="margin:0">
+    <details class="morefilters" ${innerWidth > 860 || f.set || f.rarity || f.grade || f.min !== "" || f.max !== "" ? "open" : ""}><summary>More filters</summary><div class="filters" style="margin:0">
     <label class="field">Set<select id="f-set" style="max-width:190px"><option value="">Any set</option>${opts("set_code", f.set)}</select></label>
     <label class="field">Rarity<select id="f-rarity" style="max-width:150px"><option value="">Any</option>${opts("rarity", f.rarity)}</select></label>
     <label class="field">Grade<select id="f-grade"><option value="">Any</option>${["A", "B", "C", "D", "F"].map(g => `<option ${f.grade === g ? "selected" : ""}>${g}</option>`).join("")}</select></label>
-    <label class="field">Price looks<select id="f-pump"><option value="">Any</option>${["clean", "frothy", "pumped"].map(g => `<option ${f.pump === g ? "selected" : ""}>${g}</option>`).join("")}</select></label>
     <label class="field">Min price<input type="number" id="f-min" min="0" step="1" value="${esc(f.min)}"></label>
     <label class="field">Max price<input type="number" id="f-max" min="0" step="1" value="${esc(f.max)}"></label>
     </div></details>
@@ -306,17 +311,18 @@ async function vScreen(el) {
     const q = f.q.trim().toLowerCase(), col = COLS.find(c => c[0] === f.sort) || COLS[2];
     let rows = S.cards.filter(c => (!q || `${c.name} ${c.card_id} ${c.subject || ""} ${c.set_code}`.toLowerCase().includes(q)) && (!f.game || c.game_key === f.game)
       && (!f.type || (f.type === "sealed" ? c.product_type !== "single" : c.product_type === f.type)) && (!f.grade || c.grade === f.grade) && (f.score === "" || c.overall >= +f.score)
-      && (!f.pump || S.sig[c.card_id]?.pump_label === f.pump) && (f.min === "" || c.clean_price >= +f.min) && (f.max === "" || c.clean_price <= +f.max)
+      && looks(c.card_id, f.pump) && (f.min === "" || c.clean_price >= +f.min) && (f.max === "" || c.clean_price <= +f.max)
       && (!f.set || c.set_code === f.set) && (!f.rarity || c.rarity === f.rarity) && (!f.watch || watch.has(c.card_id)));
     rows.sort((a, b) => { const x = col[2](a), y = col[2](b); return (!has(x) ? 1 : !has(y) ? -1 : typeof x === "string" ? x.localeCompare(y) * -f.dir : (x - y)) * f.dir; });
     S.lastRows = rows;
     const out = $("#screen-out");
     if (!rows.length) { out.innerHTML = `<div class="empty">No assets match these filters. Widen the price range or clear the filters.</div>`; return; }
-    out.innerHTML = `<div class="tablewrap"><table><thead><tr>${COLS.map(c => `<th class="${c[3] ? "num" : ""}" ${c[0] === f.sort ? `aria-sort="${f.dir < 0 ? "descending" : "ascending"}"` : ""}><button type="button" data-sort="${c[0]}">${c[1]}${c[0] === f.sort ? (f.dir < 0 ? " ▾" : " ▴") : ""}</button></th>`).join("")}${hasLinks() ? "<th>Check it yourself</th>" : ""}</tr></thead>
+    const why = f.pump && f.pump !== "clean", span = COLS.length + (hasLinks() ? 1 : 0);
+    out.innerHTML = (why ? `<p class="lede" style="margin-top:0">Prices that look moved by a few accounts or by talk, not by broad buying. A pump score of 60 or more reads as pumped, 35 to 59 as frothy. The reasons sit under each asset. These are signs to check, not proof of intent.</p>` : "") + `<div class="tablewrap"><table><thead><tr>${COLS.map(c => `<th class="${c[3] ? "num" : ""}" ${c[0] === f.sort ? `aria-sort="${f.dir < 0 ? "descending" : "ascending"}"` : ""}><button type="button" data-sort="${c[0]}">${c[1]}${c[0] === f.sort ? (f.dir < 0 ? " ▾" : " ▴") : ""}</button></th>`).join("")}${hasLinks() ? "<th>Check it yourself</th>" : ""}</tr></thead>
     <tbody>${rows.slice(0, f.shown).map(c => `<tr class="row" data-id="${esc(c.card_id)}">
       <td><span class="assetrow">${star(c.card_id)}${assetBtn(c.card_id, c.name, tagline(c))}</span></td><td>${slab(c.grade)}</td><td class="num">${c.overall.toFixed(0)}</td>
       <td class="num">${usd(c.clean_price)}</td><td class="num ${c._gap > .1 ? "bad" : ""}">${pct(c._gap, 0, true)}</td><td>${pump(S.sig[c.card_id])}</td>
-      ${COLS.slice(6).map(k => `<td class="num">${k[4](c)}</td>`).join("")}${hasLinks() ? `<td>${links(c.card_id, "stack")}</td>` : ""}</tr>`).join("")}</tbody></table></div>
+      ${COLS.slice(6).map(k => `<td class="num">${k[4](c)}</td>`).join("")}${hasLinks() ? `<td>${links(c.card_id, "stack")}</td>` : ""}</tr>${why && S.sig[c.card_id]?.pump_reasons?.length ? `<tr class="whyrow"><td colspan="${span}"><ul>${S.sig[c.card_id].pump_reasons.map(r => `<li>${esc(r)}</li>`).join("")}</ul></td></tr>` : ""}`).join("")}</tbody></table></div>
     <div class="more"><span>Showing ${Math.min(f.shown, rows.length)} of ${rows.length} <button class="btn quiet" id="csv" style="margin-left:10px;padding:4px 10px">Download these ${rows.length} as CSV</button></span>${rows.length > f.shown ? `<button class="btn quiet" id="showmore">Show 60 more</button>` : ""}</div>`;
   };
   const downloadCsv = () => {
@@ -336,10 +342,10 @@ async function vScreen(el) {
   $("#f-q").oninput = e => set("q", e.target.value);
   $("#f-score").oninput = e => set("score", e.target.value);
   $("#f-grade").onchange = e => set("grade", e.target.value);
-  $("#f-pump").onchange = e => set("pump", e.target.value);
   $("#f-min").oninput = e => set("min", e.target.value);
   $("#f-max").oninput = e => set("max", e.target.value);
-  for (const k of ["game", "type"]) $("#f-" + k).onclick = e => { const b = e.target.closest("button"); if (!b) return; f[k] = b.dataset.v; f.shown = 60; vScreen(el); };
+  for (const k of ["game", "type", "pump"]) $("#f-" + k).onclick = e => { const b = e.target.closest("button"); if (!b) return; f[k] = b.dataset.v; f.shown = 60;
+    if (k === "pump" && f.pump && f.pump !== "clean") { f.sort = "pump"; f.dir = -1; } vScreen(el); };
   $("#f-clear").onclick = () => { Object.assign(f, {q: "", game: "", type: "", grade: "", pump: "", min: "", max: "", score: "", set: "", rarity: "", watch: false}); vScreen(el); };
   $("#screen-out").onclick = e => {
     const s = e.target.closest("[data-sort]");
@@ -366,15 +372,6 @@ async function vMovers(el) {
 }
 
 /* ---------- pushed prices ---------- */
-async function vPushed(el) {
-  const rows = Object.values(S.sig).filter(g => g.pump_score >= 35).sort((a, b) => b.pump_score - a.pump_score);
-  el.innerHTML = `<h1>Pushed prices</h1><p class="lede">Assets whose price looks moved by a few accounts or by talk, not by broad buying. A pump score of 60 or more reads as pumped, 35 to 59 as frothy. These are signs to check, not proof of intent.</p>` +
-    (rows.length ? `<div class="cards">${rows.map(g => `<article class="item"><header><div>${assetBtn(g.card_id, g.name, tagline(g))}</div>${pump(g)}</header>
-      <div class="sub">Fair price ${usd(g.fair_price)}, lowest ask ${usd(g.lowest_ask)}</div><ul>${g.pump_reasons.map(r => `<li>${esc(r)}</li>`).join("")}</ul><div class="linkrow">${links(g.card_id)}</div></article>`).join("")}</div>`
-      : `<div class="empty">Nothing scores 35 or higher right now.</div>`);
-}
-
-/* ---------- would buy ---------- */
 async function vBuys(el) {
   const [pos, trades] = await Promise.all([api("/positions"), soft("/trades")]);
   const st = s => `<span class="pill ${s === "not working" ? "not" : esc(s)}">${esc(s)}</span>`;
@@ -604,6 +601,7 @@ const Grade = (() => {
   }
 
   function csv(text, cards, cfg) {
+    text = String(text).replace(/^\uFEFF/, "").replace(/^sep=.?\r?\n/i, "");     // some apps put a "sep=," line first
     const {holdings, used} = parse(text, cfg), {matched, miss} = match(holdings, cards, cfg);
     const rep = grade(matched, cards, cfg, miss);
     rep.import = {rows_read: holdings.length, rows_matched: holdings.length - miss.length, rows_unmatched: miss.length, columns_used: used};
@@ -625,7 +623,10 @@ async function vCollection(el) {
     .map((c, i) => [c.name, c.set_code, c.game, 1 + i % 4, (c.clean_price * (0.7 + (i % 5) / 10)).toFixed(2)].map(v => /[",\n]/.test(v) ? `"${String(v).replace(/"/g, '""')}"` : v).join(",")).join("\n");
   const share = (o, label) => `<div><h3>${label}</h3>${Object.entries(o || {}).slice(0, 6).map(([k, v]) => `<div class="barrow"><span>${esc(TYPE[k] || k)}</span>${bar(v * 100)}<span class="num">${pct(v)}</span></div>`).join("")}</div>`;
   const draw = msg => {
-    el.innerHTML = `<h1>My collection</h1><p class="lede">Grade what you hold the same way single assets are graded, weighted by value. Export a CSV from Collectr or any tracker with a name, set and quantity column.</p>` +
+    el.innerHTML = `<h1>Import collection</h1><p class="lede">Bring in what you hold from your collection app and get it graded the same way single assets are, weighted by value: a portfolio grade, where the value sits, what is pushed or fragile, and the holdings dragging it down.</p>
+      <div class="buybox" style="margin-bottom:14px"><strong>Export a CSV from your tracker, then drop it in below.</strong>
+      <div class="sites">${["Collectr", "TCGplayer app", "ManaBox", "Moxfield", "Dragon Shield", "Deckbox"].map(x => `<span>${x}</span>`).join("")}<span>any CSV with a name and quantity</span></div>
+      <p class="muted" style="margin:8px 0 0">Columns are picked up by their headings: card or product name, set or edition, quantity or count, and what you paid if the export has it. ${S.cards.length ? `Matching runs against the ${n0(S.cards.length)} assets tracked here, so cheap bulk will show as not matched.` : ""}</p></div>` +
       (S.snap && !cfg ? `<div class="notice">This saved snapshot shows a sample collection. Grading your own needs the running app: <code>cardwatch serve --db market.db</code></div>` :
       (cfg ? `<div class="notice">Your file is graded here in the browser against the scores saved in this page. It is not uploaded anywhere, and it is kept in this browser until you remove it.${S.simulated ? " These scores are a simulated market, so cards from a real collection will not be found in it: use the sample to see how it works." : ""}</div>` : "") +
       `<form class="buybox" id="up" style="margin-bottom:18px"><label class="field">Choose the exported CSV<input type="file" id="c-file" accept=".csv,text/csv"></label>

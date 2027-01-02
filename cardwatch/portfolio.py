@@ -23,11 +23,11 @@ from .score import GRADES, WEIGHTS, normalize_cards
 
 ALIASES = {
     "card_id": ["card_id", "card id", "id", "product id", "productid", "tcgplayer id", "tcgplayer product id", "sku"],
-    "name": ["product name", "name", "card name", "card", "product", "title", "item"],
-    "set": ["set", "set name", "set code", "expansion", "series", "group"],
+    "name": ["product name", "name", "card name", "card", "product", "simple name", "title", "item"],
+    "set": ["set", "set name", "set code", "edition", "expansion", "series", "group"],
     "game": ["game", "category", "tcg", "sport", "product line"],
     "qty": ["quantity", "qty", "count", "owned", "amount", "total quantity", "add to quantity"],
-    "cost": ["average cost paid", "purchase price", "price paid", "cost", "cost basis", "buy price", "paid"],
+    "cost": ["average cost paid", "purchase price", "price bought", "my price", "price paid", "cost", "cost basis", "buy price", "acquisition price", "paid"],
     "condition": ["grade", "condition", "card condition", "grading", "variance", "printing"],
 }
 BLEND = {"cards": 0.75, "diversification": 0.15, "exit": 0.10}
@@ -46,6 +46,7 @@ def _money(x):
 
 def parse_collection(csv_text):
     """Return (holdings DataFrame, columns used). Raises ValueError if no card reference column."""
+    csv_text = re.sub(r"^sep=.?\r?\n", "", str(csv_text).lstrip("\ufeff"), flags=re.I)      # some apps put a "sep=," line first
     raw = pd.read_csv(io.StringIO(csv_text), dtype=str, keep_default_na=False)
     heads = {_norm(c): c for c in raw.columns}
     used = {field: next((heads[a] for a in names if a in heads), None) for field, names in ALIASES.items()}
