@@ -49,7 +49,7 @@ h3{font-weight:650;font-size:.95rem;margin:0 0 6px}
 </style>
 <div class="shell">
   <header class="rail">
-    <div class="brand">cardquant<small>Is this price real, and is it worth holding?</small></div>
+    <div class="brand"><a href="#home" style="color:inherit;text-decoration:none">cardquant</a><small>Is this price real, and is it worth holding?</small></div>
     <nav class="nav" id="nav" aria-label="Sections"></nav>
     <div class="rail-foot" id="railfoot"></div>
   </header>
@@ -182,6 +182,61 @@ tbody tr.row{transition:background .12s}tbody tr.row:hover{background:var(--rais
 .sites span{background:var(--surface)}
 dialog.sheet{border-left:1px solid var(--line)}dialog.sheet::backdrop{background:rgba(0,0,0,.6)}
 @media (max-width:860px){.main{padding:18px 14px 48px}.rail{padding:10px 12px}}
+
+/* ---------- front page: what cardquant is for, shown with today's own data ---------- */
+.shell.landing{display:block}.shell.landing .rail{display:none}.shell.landing .main{padding:0}
+.lp{--pad:clamp(18px,5vw,72px);--gap:clamp(56px,8vw,112px);font-size:17px;line-height:1.55}
+.lp h1{font-size:clamp(44px,7.4vw,104px);line-height:.95;letter-spacing:-.045em;font-weight:800;font-stretch:112%;margin:0;text-wrap:balance}
+.lp h2{font-size:clamp(28px,3.8vw,50px);line-height:1.04;letter-spacing:-.035em;font-weight:780;font-stretch:108%;margin:0 0 18px;text-wrap:balance}
+.lp h3{font-size:20px;line-height:1.2;font-weight:700;margin:0 0 6px}.lp p{margin:0}.lp ul{list-style:none;margin:0;padding:0}
+.lp-bar{display:block;text-align:center;padding:9px 16px;background:var(--accent-soft);color:var(--ink);font-size:14px;text-decoration:none;border-bottom:1px solid var(--line)}.lp-bar u{color:var(--accent);text-underline-offset:3px}
+.lp-nav{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:26px;padding:13px var(--pad);background:rgba(10,12,15,.86);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+.lp-logo{font-stretch:118%;font-weight:800;font-size:1.35rem;letter-spacing:-.02em;color:var(--ink);text-decoration:none}.lp-logo::first-letter{color:var(--accent)}
+.lp-nav nav{display:flex;gap:24px;margin:0 auto;font-size:15px;font-weight:500}.lp-nav nav a{color:var(--muted);text-decoration:none}.lp-nav nav a:hover{color:var(--ink)}
+.lp .btn{text-decoration:none;display:inline-flex;align-items:center;justify-content:center}.lp .btn.big{padding:15px 26px;font-size:18px;border-radius:14px}
+.lp-hero{text-align:center;padding:clamp(40px,6vw,88px) var(--pad) 0;background:radial-gradient(60% 50% at 50% 0%,#2b241466 0%,transparent 70%)}
+.lp-badge{display:inline-block;padding:6px 14px;border-radius:99px;background:var(--accent-soft);border:1px solid #5a4a1c;color:var(--accent);font-size:14px;font-weight:600;margin-bottom:22px!important}
+.lp-hero h1{max-width:11em;margin:0 auto}.lp-hero h1 em{font-style:normal;color:var(--accent)}
+.lp-sub{font-size:clamp(18px,1.7vw,22px);line-height:1.45;color:var(--muted);max-width:34em;margin:24px auto 0!important;text-wrap:balance}
+.lp-cta{display:flex;flex-wrap:wrap;justify-content:center;gap:12px;margin:30px 0 0}
+.lp-spot{max-width:880px;margin:clamp(36px,5vw,60px) auto 0;text-align:left;border:1px solid var(--line);border-radius:22px;padding:16px;background:var(--surface);box-shadow:0 40px 90px -40px #000}
+.lp-types{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+.lp-types button{flex:1 1 auto;padding:9px 10px;border-radius:10px;border:1px solid var(--line);background:none;color:var(--muted);font-size:14px;font-weight:600;cursor:pointer;white-space:nowrap}
+.lp-types button:hover{color:var(--ink)}.lp-types button[aria-selected=true]{background:var(--accent-soft);border-color:var(--accent);color:var(--accent)}
+.lp-asset{display:grid;grid-template-columns:auto 1fr auto;gap:18px;align-items:center;padding:14px;border-radius:14px;background:var(--raise);border:1px solid var(--line)}
+.lp-asset .ph{width:92px;height:128px;border-radius:8px;background:var(--paper);overflow:hidden}.lp-asset .ph img{width:100%;height:100%;object-fit:contain;border-radius:0;background:none}
+.lp-asset .nm{font-size:20px;font-weight:700;line-height:1.2}.lp-asset .px{font-size:34px;font-weight:800;font-stretch:112%;letter-spacing:-.03em;margin-top:6px}
+.lp-read{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
+.lp-read div{border:1px solid var(--line);border-radius:12px;padding:11px 13px}.lp-read dt{font-size:12.5px;color:var(--muted)}.lp-read dd{margin:3px 0 0;font-weight:700;font-size:17px}
+.lp-verdict{margin-top:10px;font-size:15.5px;color:var(--ink)}.lp-fine{font-size:13.5px;line-height:1.5;color:var(--muted);margin-top:10px!important}
+.lp-facts{display:grid;grid-template-columns:repeat(4,1fr);max-width:1180px;margin:clamp(28px,4vw,56px) auto 0;padding:26px 0;border-top:1px solid var(--line)}
+.lp-facts dt{font:800 clamp(28px,3.6vw,46px)/1 inherit;font-stretch:112%;color:var(--accent)}.lp-facts dd{margin:6px 0 0;color:var(--muted);font-size:15px}
+.lp-blind{padding:var(--gap) var(--pad);background:var(--surface);border-block:1px solid var(--line);margin-top:var(--gap)}.lp-blind h2{max-width:1180px;margin:0 auto 34px}
+.lp-blind>div{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;max-width:1180px;margin:0 auto}
+.lp-blind article{border:1px solid var(--line);border-radius:18px;padding:22px;background:var(--paper)}.lp-blind h3{color:var(--accent)}.lp-blind p{color:var(--muted);font-size:16px}
+.lp-pillar{display:grid;grid-template-columns:minmax(0,.8fr) minmax(0,1.2fr);gap:clamp(24px,5vw,72px);align-items:center;max-width:1324px;margin:0 auto;padding:var(--gap) var(--pad) 0}
+.lp-pillar.flip>.lp-live{order:-1}.lp-pillar.flip{grid-template-columns:minmax(0,1.2fr) minmax(0,.8fr)}
+.lp-tab{display:inline-block;font-size:14px;font-weight:600;padding:4px 12px;border-radius:8px;background:var(--accent-soft);border:1px solid #5a4a1c;color:var(--accent);margin-bottom:16px!important}
+.lp-pillar h2{font-size:clamp(26px,3vw,40px)}.lp-pillar div>p:not(.lp-tab){color:var(--muted)}
+.lp-pillar ul{margin:18px 0 24px}.lp-pillar li{padding:9px 0 9px 24px;border-top:1px solid var(--line);position:relative;font-size:16px}.lp-pillar li::before{content:"";position:absolute;left:2px;top:17px;width:9px;height:9px;border-radius:3px;background:var(--accent)}
+.lp-live{border:1px solid var(--line);border-radius:20px;background:var(--surface);padding:14px;box-shadow:0 30px 70px -40px #000;min-width:0}
+.lp-live .tablewrap{border:0;border-radius:12px}.lp-live table{font-size:.9rem}.lp-live .cap{font-size:13px;color:var(--muted);padding:4px 6px 10px}
+.lp-live .item{border:0;padding:6px}
+.lp-why{padding:var(--gap) var(--pad) 0}.lp-letter{max-width:760px;margin:0 auto;padding:clamp(24px,4vw,48px);border-radius:22px;background:var(--surface);border:1px solid var(--line)}
+.lp-letter p{margin-bottom:16px;font-size:19px}.lp-letter .lp-sign{color:var(--muted);font-size:16px;margin:24px 0 0}
+.lp-price{padding:var(--gap) var(--pad) 0;max-width:1100px;margin:0 auto}.lp-price>h2{text-align:center;margin-bottom:32px}
+.lp-plans{display:grid;grid-template-columns:1.1fr .9fr;gap:18px;align-items:start}
+.lp-plan{border:1px solid var(--line);border-radius:22px;padding:28px;background:var(--surface)}.lp-plan.mine{border:2px solid var(--accent)}
+.lp-usd{font:800 64px/1 inherit;font-stretch:112%;margin:6px 0 18px!important}.lp-usd span{font:500 18px inherit;color:var(--muted)}
+.lp-plan li{padding:9px 0 9px 28px;border-top:1px solid var(--line);position:relative;font-size:16px}.lp-plan li::before{position:absolute;left:2px;font-weight:700}
+.lp-plan .yes li::before{content:"✓";color:var(--good)}.lp-plan .no li{color:var(--muted)}.lp-plan .no li::before{content:"–"}
+.lp-plan .btn{width:100%;margin:22px 0 0}
+.lp-faq{max-width:820px;margin:0 auto;padding:var(--gap) var(--pad)}.lp-faq h2{text-align:center;margin-bottom:26px}
+.lp-faq details{border-top:1px solid var(--line);padding:16px 2px}.lp-faq summary{cursor:pointer;font-weight:650;font-size:18px}.lp-faq details p{color:var(--muted);margin-top:8px}
+.lp-end{text-align:center;padding:var(--gap) var(--pad);border-top:1px solid var(--line);background:radial-gradient(50% 80% at 50% 100%,#2b241466 0%,transparent 70%)}
+.lp-foot{padding:22px var(--pad);border-top:1px solid var(--line);color:var(--muted);font-size:14px;display:flex;flex-wrap:wrap;gap:8px 22px;justify-content:space-between}.lp-foot a{color:inherit}
+@media (max-width:900px){.lp-nav nav{display:none}.lp-nav{justify-content:space-between}.lp-blind>div,.lp-facts{grid-template-columns:repeat(2,1fr);gap:14px}
+ .lp-pillar,.lp-pillar.flip,.lp-plans{grid-template-columns:1fr}.lp-pillar.flip>.lp-live{order:0}.lp-read{grid-template-columns:1fr}.lp-asset{grid-template-columns:auto 1fr}.lp-asset>.slab{display:none}.lp-asset .ph{width:64px;height:90px}}
 </style>
 <script>
 "use strict";
@@ -355,10 +410,95 @@ function route() {
   }
   if (sheet.open) { S.openId = null; sheet.close(); }
   if (h === "pushed") { S.f.pump = "pushed"; S.f.sort = "pump"; S.f.dir = -1; history.replaceState(null, "", "#screen"); return draw("screen"); }   // old links
+  if (!h || h === "home") return vHome();
   draw(VIEWS.some(x => x[0] === h) ? h : "screen");
 }
 const linkId = id => String(id).replace(/[^A-Za-z0-9-]/g, "-");
+
+/* ---------- front page ---------- */
+function vHome() {
+  $(".shell").classList.add("landing"); S.back = "home"; Track.view("home");
+  const sig = id => S.sig[id], singles = S.cards.filter(c => c.product_type === "single"), sealed = S.cards.filter(c => c.product_type !== "single");
+  const by = (rows, f) => rows.filter(c => has(f(c))).sort((a, b) => f(b) - f(a))[0];
+  const ret = c => has(c.metrics?.return_30d) ? Math.expm1(c.metrics.return_30d) : null;
+  // four real assets from today's data, each the clearest case of one thing the page reads
+  const picks = [["Steadiest single", by(singles.filter(c => c.clean_price >= 50), c => c.overall)], ["Most pushed price", by(S.cards, c => sig(c.card_id)?.pump_score)],
+                 ["Top sealed box", by(sealed, c => c.overall)], ["Biggest 30-day riser", by(S.cards.filter(c => c.clean_price >= 20), ret)]].filter(x => x[1]);
+  const pushed = Object.values(S.sig).filter(g => g.pump_score >= 35).length, games = (S.games || []).filter(g => g.cards);
+  const facts = [[n0(S.cards.length), "cards and boxes tracked"], [games.length || "3", "games, one scale"], [n0(pushed), "prices that look pushed today"], ["$0", "no account, no paywall"]];
+  const BLIND = [["Is it being pushed?", "A pump score from 0 to 100 on every price, with the reasons written out, so a spike that a few listings made does not read like demand."],
+    ["Is it steady?", "A grade from A to F on how calm the price has been and how often it really moves, next to a fair price that one odd day cannot drag around."],
+    ["Is anyone talking about it?", "Mentions from YouTube, hobby sites and search interest, counted per card. Thin so far, and shown as thin."],
+    ["Was the score right before?", "Every past score is checked against what the price did next. The track record is on the site, including where it has not proved anything yet."]];
+  const PILLARS = [
+    {id: "lp-screen", tab: "Screener", go: "#screen", cta: "Open the screener", h: "Every card and box, on one scale.", p: "Magic, Pokémon and One Piece singles next to packs, boxes and cases. Filter by game, set, rarity, grade and price, then open one to read why it got its grade.",
+     pts: ["A fair price beside the listed one", "Real names and pictures, with links to the listing", "Watchlist and CSV export, kept in your browser"]},
+    {id: "lp-pushed", tab: "Pushed prices", go: "#pushed", cta: "See what looks pushed", h: "The meme coins of the card market, flagged.", p: "When a price runs ahead of what supports it, the pump score says so and lists what it saw. These are signs to check, not proof of anyone's intent.",
+     pts: ["60 or more reads as pumped, 35 to 59 as frothy", "Reasons under every flagged asset", "Built into the screener as one filter"]},
+    {id: "lp-collection", tab: "Import collection", go: "#collection", cta: "Grade my collection", h: "Grade the binder you already own.", p: "Export a CSV from your tracker and drop it in. You get one grade for the whole collection, where the value sits, and which holdings drag it down.",
+     pts: ["Reads exports from Collectr, the TCGplayer app, ManaBox, Moxfield, Dragon Shield and Deckbox", "Your file is graded in your browser and never uploaded", "Cheap bulk outside the tracked list shows as not matched"]},
+    {id: "lp-record", tab: "Track record", go: "#record", cta: "Read the track record", h: "A score you can check.", p: "Scores are tested walk-forward: each one uses only what was known that day, then is compared with the next 30 days. You see the result either way.",
+     pts: ["Do higher grades fall less? Shown by score band", "What happened after each kind of flag", "Creator picks: what YouTube channels named, and what it did after"]}];
+  const HAS = ["Daily prices for Magic, Pokémon and One Piece singles and sealed product", "A grade, a fair price and a pump score on every asset", "Collection import and grading in your browser",
+    "Movers, callouts, watchlist and CSV export", "A public track record of how past scores held up"];
+  const LACKS = ["Individual sales, listings, buyers and sellers (the price source does not publish them)", "Sports cards", "Graded-card (PSA, BGS) prices", "Sentiment for most cards: it covers a few hundred so far", "Advice. It organises evidence and does not tell anyone what to buy"];
+  const FAQ = [["Is it really free?", "Yes. No account, no trial and no paid tier. The code is on GitHub."],
+    ["Where do the prices come from?", "TCGplayer market prices through TCGCSV, a free daily mirror. The site rebuilds itself once a day, so prices are a day old at most, not live."],
+    ["Is this financial advice?", "No. It grades how steady a price has been and whether it looks pushed. What you buy is your call."],
+    ["What happens to my collection file?", "It is read and graded in your browser and kept there until you remove it. Its contents are never sent anywhere."],
+    ["Does the site track me?", "It counts visits and which features get used, anonymously, under a random id for your browser. No names, emails or collection contents. You can turn it off at the bottom of the menu in the app."],
+    ["Why are some grades missing parts?", "Real sales data is not public for these markets, so the buyer and seller checks are switched off, and a sub-score with nothing behind it is left empty instead of guessed."],
+    ["Who made it?", "Surya Jagarlamudi, a computer engineering student who buys cards as assets. It is not affiliated with TCGplayer, Collectr or any publisher."]];
+  const top5 = S.cards.slice().sort((a, b) => b.overall - a.overall).slice(0, 5), hot = picks[1]?.[1], g = hot && sig(hot.card_id);
+  const asset = c => { const s = sig(c.card_id); return `<div class="lp-asset"><div class="ph">${pic(c, "thumb")}</div><div><div class="nm">${esc(c.name)}</div><div class="sub">${tagline(c)}</div><div class="px">${usd(c.clean_price)}</div></div>${slab(c.grade, true)}</div>
+    <dl class="lp-read"><div><dt>Grade</dt><dd>${esc(c.grade)}, ${c.overall.toFixed(0)} out of 100</dd></div><div><dt>Price looks</dt><dd>${s ? `${esc(s.pump_label)} (${Math.round(s.pump_score)})` : "–"}</dd></div><div><dt>Last 30 days</dt><dd>${pct(ret(c), 0, true)}</dd></div></dl>
+    <p class="lp-verdict">${esc(c.verdict || "")}</p>`; };
+  const live = {
+    "lp-screen": `<div class="cap">The five highest grades right now</div><div class="tablewrap"><table><tbody>${top5.map(c => `<tr class="row" data-id="${esc(c.card_id)}"><td>${assetBtn(c.card_id, c.name, tagline(c))}</td><td>${slab(c.grade)}</td><td class="num">${usd(c.clean_price)}</td></tr>`).join("")}</tbody></table></div>`,
+    "lp-pushed": g ? `<div class="cap">The most pushed-looking price right now</div><article class="item"><header><div>${assetBtn(hot.card_id, hot.name, tagline(hot))}</div>${pump(g)}</header><ul>${(g.pump_reasons || []).slice(0, 5).map(r => `<li>${esc(r)}</li>`).join("")}</ul></article>` : `<div class="cap">Nothing looks pushed today.</div>`,
+    "lp-collection": `<div class="cap">A sample collection, graded</div><div id="lp-sample" class="muted" style="padding:10px">Grading…</div>`,
+    "lp-record": `<div class="cap">Average drop over the next 30 days, by score band. Shown as measured, whichever way it comes out.</div><div id="lp-bands" class="muted" style="padding:10px">Loading…</div>`};
+  $("#main").innerHTML = `<div class="lp">
+  <a class="lp-bar" href="#screen">Real prices for ${n0(S.cards.length)} cards and boxes, refreshed every day. <u>Open the screener</u></a>
+  <header class="lp-nav"><a class="lp-logo" href="#home">cardquant</a>
+    <nav aria-label="On this page">${PILLARS.map(x => `<a href="#home" data-jump="${x.id}">${x.tab}</a>`).join("")}<a href="#home" data-jump="lp-price">What's in it</a><a href="#home" data-jump="lp-faq">Questions</a></nav>
+    <a class="btn" href="#screen">Go to app</a></header>
+  <section class="lp-hero"><p class="lp-badge">Free. No account.</p>
+    <h1>Is that price <em>real</em>?</h1>
+    <p class="lp-sub">Cards trade like assets now, and a price tag alone can't tell a steady one from a pumped one. cardquant grades every card and box, flags the prices that look pushed, and shows its reasons.</p>
+    <div class="lp-cta"><a class="btn big" href="#screen">Open the screener</a><a class="btn big quiet" href="#collection">Grade my collection</a></div>
+    ${picks.length ? `<div class="lp-spot" aria-label="Four assets from today's data"><div class="lp-types" role="tablist" aria-label="Example">${picks.map((x, i) => `<button role="tab" aria-selected="${i === 0}" data-pick="${i}">${x[0]}</button>`).join("")}</div>
+      <div id="lp-pick" role="tabpanel">${asset(picks[0][1])}</div><p class="lp-fine">Live, from today's data in this page. Scored ${esc(S.cards[0]?.asof || "")}.</p></div>` : ""}
+    <dl class="lp-facts">${facts.map(([n, l]) => `<div><dt>${n}</dt><dd>${l}</dd></div>`).join("")}</dl></section>
+  <section class="lp-blind"><h2>Four things a price tag can't tell you</h2><div>${BLIND.map(([h, p]) => `<article><h3>${h}</h3><p>${p}</p></article>`).join("")}</div></section>
+  ${PILLARS.map((x, i) => `<section class="lp-pillar${i % 2 ? " flip" : ""}" id="${x.id}"><div><p class="lp-tab">${x.tab}</p><h2>${x.h}</h2><p>${x.p}</p><ul>${x.pts.map(y => `<li>${y}</li>`).join("")}</ul><a class="btn" href="${x.go}">${x.cta}</a></div><div class="lp-live">${live[x.id]}</div></section>`).join("")}
+  <section class="lp-why"><div class="lp-letter"><h2>A price is a number. It isn't a reason.</h2>
+    <p>Price sites tell you what a card costs today. They don't tell you whether that number was set by a market or by a handful of listings last week, and that difference is the whole risk when you're buying cards to hold.</p>
+    <p>I wanted one place that reads a card the way you'd read a stock: how steady it has been, whether it looks pushed, what people are saying, and whether the tool saying so has been right before.</p>
+    <p>It is early. The grades rest on daily prices, because real sales data isn't public, and the page says so wherever that limits it.</p><p class="lp-sign">Surya, who built it</p></div></section>
+  <section class="lp-price" id="lp-price"><h2>What's in it, and what isn't</h2><div class="lp-plans">
+    <div class="lp-plan mine"><h3>cardquant</h3><p class="lp-usd">$0 <span>for good</span></p><ul class="yes">${HAS.map(x => `<li>${x}</li>`).join("")}</ul><a class="btn big" href="#screen">Open the screener</a></div>
+    <div class="lp-plan"><h3>Not in it yet</h3><ul class="no" style="margin-top:14px">${LACKS.map(x => `<li>${x}</li>`).join("")}</ul></div></div></section>
+  <section class="lp-faq" id="lp-faq"><h2>Questions</h2>${FAQ.map(([q, a]) => `<details><summary>${q}</summary><p>${a}</p></details>`).join("")}</section>
+  <section class="lp-end"><h2>See what your cards are really doing.</h2><div class="lp-cta"><a class="btn big" href="#screen">Open the screener</a><a class="btn big quiet" href="#collection">Grade my collection</a></div></section>
+  <footer class="lp-foot"><span>cardquant. Evidence, not financial advice.</span><span>Prices: TCGplayer via <a href="https://tcgcsv.com" target="_blank" rel="noopener noreferrer">TCGCSV</a>, daily.</span></footer></div>`;
+  $("#main").scrollTop = 0; scrollTo(0, 0);
+  const lp = $(".lp");
+  lp.onclick = e => {
+    const j = e.target.closest("[data-jump]"), t = e.target.closest("[data-pick]");
+    if (j) { e.preventDefault(); document.getElementById(j.dataset.jump)?.scrollIntoView({behavior: "smooth", block: "start"}); }
+    if (t) { lp.querySelectorAll("[data-pick]").forEach(b => b.setAttribute("aria-selected", b === t)); $("#lp-pick").innerHTML = asset(picks[+t.dataset.pick][1]); }
+  };
+  soft("/portfolios/sample").then(r => { const el = $("#lp-sample"); if (!el) return;
+    el.outerHTML = r ? `<div class="hero" style="margin:6px">${slab(r.grade, true)}<div><h3 style="margin:0">${esc(r.meaning)}, ${r.score.toFixed(0)} out of 100</h3><div class="muted">${r.cards} assets, fair value ${usd(r.value)}, ${pct(r.exposure?.fragile_or_manipulated)} fragile or pushed</div></div></div>` : `<div class="muted" style="padding:10px">Drop in a CSV to see yours.</div>`; });
+  soft("/backtest").then(bt => { const el = $("#lp-bands"); if (!el) return;
+    if (!bt || bt.detail || !bt.bands) { el.textContent = "The track record fills in as scores age."; return; }
+    const worst = Math.max(...bt.bands.map(b => b.mean_drawdown)) || 1;
+    el.outerHTML = `<div style="padding:6px">${bt.bands.map(b => `<div class="barrow" style="grid-template-columns:120px 1fr 70px"><span>Score ${b.score_range[0].toFixed(0)}–${b.score_range[1].toFixed(0)}</span>${bar(b.mean_drawdown / worst * 100)}<span class="num">${pct(b.mean_drawdown, 1)}</span></div>`).join("")}</div>`; });
+}
+
 function draw(v) {
+  $(".shell").classList.remove("landing");
   S.back = v; Track.view(v);
   const pushed = Object.values(S.sig).filter(g => g.pump_score >= 35).length, buys = Object.values(S.sig).filter(g => g.would_buy).length;
   const counts = {screen: S.cards.length, buys};
