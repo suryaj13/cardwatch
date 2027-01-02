@@ -32,7 +32,7 @@ jobs:
           cache: pip
 
       # the site export drives the app through Starlette's test client, which needs httpx (httpx2 on newer Starlette)
-      - run: pip install -e ".[data,dev]" && (pip install httpx2 || true)
+      - run: pip install -e ".[data,dev,sentiment]" && (pip install httpx2 || true)
 
       - name: Bring back the stored catalog and price history
         run: |
@@ -44,6 +44,36 @@ jobs:
 
       - name: Sync from TCGCSV (first run downloads about 120 past days, later runs add one)
         run: cardwatch tcgcsv --data data/tcgcsv --db market.db
+
+      # What people are saying: YouTube, public feeds and search interest. Post text is not kept, only counts, tone and links.
+      # Earlier days are carried in data/sentiment so chatter can be compared over time. This step cannot fail the build.
+      - name: Collect sentiment
+        continue-on-error: true
+        env:
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+          REDDIT_CLIENT_ID: ${{ secrets.REDDIT_CLIENT_ID }}
+          REDDIT_CLIENT_SECRET: ${{ secrets.REDDIT_CLIENT_SECRET }}
+        run: |
+          python - <<'PY'
+          import pandas as pd, pathlib
+          from cardwatch import store
+          con = store.connect("market.db")
+          for t in ("posts", "search_interest"):
+              f = pathlib.Path(f"data/sentiment/{t}.csv.gz")
+              if f.exists():
+                  store.save(con, t, pd.read_csv(f, dtype={"card_id": str, "post_id": str}))
+          con.close()
+          PY
+          cardwatch sentiment --db market.db --config sentiment.toml --since "$(date -u -d '14 days ago' +%F)"
+          python - <<'PY'
+          import pathlib
+          from cardwatch import store
+          con = store.connect("market.db"); out = pathlib.Path("data/sentiment"); out.mkdir(parents=True, exist_ok=True)
+          for t in ("posts", "search_interest"):
+              if store.has(con, t):
+                  store.load(con, t).to_csv(out / f"{t}.csv.gz", index=False)
+          con.close()
+          PY
 
       - name: Store the history on the data branch
         if: always() && hashFiles('data/tcgcsv/state.json') != ''
