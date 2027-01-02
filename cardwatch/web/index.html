@@ -147,6 +147,42 @@ textarea{width:100%;min-height:130px;background:var(--surface);border:1px solid 
 </style>
 <dialog class="sheet" id="sheet" aria-labelledby="sheet-title"><div class="sheet-in" id="sheet-in"></div></dialog>
 
+<style id="theme">
+/* Theme: near-black with one warm gold accent, big rounded cards, soft borders. Dark only.
+   Green, orange and red still only carry meaning (sound, caution, pushed). */
+:root{color-scheme:dark;--paper:#0A0C0F;--surface:#111418;--raise:#171B21;--ink:#F3F4F6;--muted:#8E959F;--line:#20252C;--accent:#EBBB4E;--accent-soft:#2B2414;
+--good:#57D49B;--warn:#F2994A;--bad:#F47067;--good-soft:#12291F;--warn-soft:#33210F;--bad-soft:#381917;--teal:#5FBAD1;--orange:#EE9460}
+html{font-size:15.5px}
+.rail{background:var(--paper);border-right-color:var(--line);padding:24px 14px}
+.brand{font-size:1.4rem}.brand::first-letter{color:var(--accent)}
+.nav{gap:4px}.nav a{border-radius:12px;padding:10px 12px;color:var(--muted)}
+.nav a:hover{background:var(--surface);color:var(--ink)}
+.nav a[aria-current=page]{background:var(--accent-soft);color:var(--accent)}
+.main{padding:32px 36px 72px}
+h1{font-size:2rem;font-weight:800;margin-bottom:6px}
+.field input,.field select,textarea{background:var(--surface);border-color:var(--line);border-radius:12px;padding:9px 12px}
+.field input:focus,.field select:focus,textarea:focus{outline:0;border-color:var(--accent)}
+.seg{border-radius:12px;background:var(--surface)}.seg button{padding:8px 14px;color:var(--muted)}
+.seg button:hover{color:var(--ink)}.seg button[aria-pressed=true]{background:var(--accent-soft);color:var(--accent)}
+.btn{background:var(--accent);border-color:var(--accent);color:#161104;border-radius:12px;padding:9px 16px}
+.btn:hover{filter:brightness(1.08)}
+.btn.quiet{background:var(--surface);color:var(--ink);border-color:var(--line)}.btn.quiet:hover{border-color:var(--muted);filter:none}
+.btn.quiet[aria-pressed=true]{background:var(--accent-soft);color:var(--accent);border-color:var(--accent)}
+.tablewrap,.item,.kv,.empty,.buybox,.hero{border-radius:18px;border-color:var(--line)}
+th{background:var(--surface);text-transform:uppercase;letter-spacing:.05em;font-size:.72rem}
+th,td{padding:11px 14px}
+tbody tr.row{transition:background .12s}tbody tr.row:hover{background:var(--raise)}
+.thumb{width:40px;height:56px;border-radius:5px;background:var(--raise)}
+.item{padding:18px 20px;transition:border-color .12s}.item:hover{border-color:#343B45}
+.pill{padding:3px 11px}
+.slab{border-color:#3A424D;border-radius:6px;background:var(--raise)}
+.notice{border-radius:14px;padding:11px 15px;background:var(--surface);border-color:var(--line);color:var(--muted)}.notice strong{color:var(--ink)}
+.notice.info{background:var(--surface);border-color:var(--line)}
+.ext{color:var(--accent)}.star[aria-pressed=true]{color:var(--accent)}
+.sites span{background:var(--surface)}
+dialog.sheet{border-left:1px solid var(--line)}dialog.sheet::backdrop{background:rgba(0,0,0,.6)}
+@media (max-width:860px){.main{padding:18px 14px 48px}.rail{padding:10px 12px}}
+</style>
 <script>
 "use strict";
 const $ = (s, el = document) => el.querySelector(s);
