@@ -142,6 +142,7 @@ def track_record(measured, channels, horizons=HORIZONS):
     for name in names:
         m = measured[measured["channel"] == name]
         rows.append({"channel": name, "title": info[name].get("title"), "url": info[name].get("url"), "game": info[name].get("game"),
+                     "picture": info[name].get("picture"), "not_refreshed": bool(info[name].get("stale")),
                      "videos": info[name].get("videos"), "assets_named": int(len(m)),
                      "tone": _num(m["tone"].mean(), 3) if len(m) else None,
                      "horizons": {str(h): _stat(m[f"excess_{h}"], m[f"beat_{h}"]) for h in horizons}})

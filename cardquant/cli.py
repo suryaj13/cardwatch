@@ -285,7 +285,11 @@ def main(argv=None):
             store.save_meta(con, "youtube_channels", followed)
         con.close()
         for d in followed:
-            print(f"  channel  {d['name']:<28} " + (f"{d['videos']} videos, {d['transcripts']} transcripts read ({d['title']})" if d["ok"] else f"SKIPPED: {d['error']}"))
+            print(f"  channel  {d['name']:<28} " + (f"not refreshed today ({d['stale']}), earlier videos kept ({d['title']})" if d.get("stale") else
+                                                     f"{d['videos']} videos, {d['transcripts']} transcripts read ({d['title']})" if d["ok"] else f"SKIPPED: {d['error']}"))
+        for r in report:
+            if r.get("failed"):
+                print(f"  {r['source']:<8} {len(r['failed'])} searches failed and were skipped: {'; '.join(r['failed'][:3])}")
         for r in report:
             extra = f", {r['linked_to_cards']} mention a card we track" if "linked_to_cards" in r else ""
             print(f"  {r['source']:<8} " + (f"ok: {r['rows']} {r['kind']}{extra}" if r["ok"] else f"SKIPPED: {r['error']}"))
