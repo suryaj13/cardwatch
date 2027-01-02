@@ -205,7 +205,7 @@ def score_cards(daily_by, spikes, calendar, dates, marked, cards, asof_i=None, w
         if is_sealed:
             demand["play_demand"] = None            # nobody plays a sealed box; its demand shows up in the other signals
         po = "price_only" in g.columns and bool(x["price_only"])
-        moved30 = still = mid_gap = None
+        moved30 = still = mid_gap = ask_usual = mid_usual = None
         if po:
             # Prices only. Nothing here knows who bought or who is selling, so those components carry no value.
             # How often the quoted price changes stands in, roughly, for how often the card trades.
@@ -215,6 +215,14 @@ def score_cards(daily_by, spikes, calendar, dates, marked, cards, asof_i=None, w
             still = _longest_zero_run((~same[-60:]).astype(float)) if len(same) else 0
             # the typical listing against today's market price (not the fair price, which lags on purpose)
             mid_gap = x["mid_ask"] / mk[-1] - 1 if mk[-1] == mk[-1] and mk[-1] > 0 and x["mid_ask"] == x["mid_ask"] and x["mid_ask"] > 0 else None
+            # Where this asset's listings usually sit against its price. On thin assets the cheapest listing is
+            # always far above the last sale, so a gap only means something when it is wider than the asset's own normal.
+            past = g.iloc[-67:-7] if len(g) >= 21 else g.iloc[:0]
+            with np.errstate(divide="ignore", invalid="ignore"):
+                a = (past["low_ask"] / past["clean_price"] - 1).replace([np.inf, -np.inf], np.nan).dropna()
+                b = (past["mid_ask"] / past["market"] - 1).replace([np.inf, -np.inf], np.nan).dropna()
+            ask_usual = float(a.median()) if len(a) >= 10 else None
+            mid_usual = float(b.median()) if len(b) >= 10 else None
             hard = {k: None for k in hard}
             for k in ("buyer_spread", "sales_complete", "independent_buyers", "no_wash_pairs", "sales_counted", "talk_backed_by_trades"):
                 demand[k] = None
@@ -415,7 +423,7 @@ def score_cards(daily_by, spikes, calendar, dates, marked, cards, asof_i=None, w
             "product_type": ptype, "rip_value": _num(rip, 2), "sealed_premium": _num(premium),
             "sealed_premium_change_30d": _num(premium_change), "in_print": None if in_print is None else bool(in_print),
             "manipulation_talk_30d": manip_talk, "price_only": po, "price_moved_days_30d": moved30,
-            "longest_unchanged_days": still, "typical_listing_vs_fair": _num(mid_gap),
+            "longest_unchanged_days": still, "typical_listing_vs_fair": _num(mid_gap), "ask_gap_usual": _num(ask_usual), "listing_gap_usual": _num(mid_usual),
             "market_today": _num(x["market"], 2) if po and x["market"] == x["market"] else None,
             "off_30d_high": _num(off_high),
             "lowest_listing": _num(x["low_ask"], 2) if x["low_ask"] == x["low_ask"] else None,

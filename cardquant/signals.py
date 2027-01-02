@@ -51,7 +51,13 @@ def pump_score(r, m, prof, spike=None, alerts=None):
     clean = r.clean_price
     if clean is None or clean != clean or clean <= 0:
         return 0.0, []
-    ask = clean * (1 + (m.get("ask_vs_clean") or 0))
+    ask_gap = m.get("ask_vs_clean") or 0
+    if m.get("price_only"):
+        # Only the part of the gap that is wider than this asset's own normal counts (see score.py). With too little
+        # history to know its normal, the cheapest listing is not used at all.
+        usual = m.get("ask_gap_usual")
+        ask_gap = (1 + ask_gap) / (1 + max(usual, 0.0)) - 1 if usual is not None else 0.0
+    ask = clean * (1 + ask_gap)
     shown = max(x for x in (r.naive_price, ask, clean) if x is not None and x == x)
     gap = shown / clean - 1
     ret = m.get("return_30d")
@@ -79,6 +85,9 @@ def pump_score(r, m, prof, spike=None, alerts=None):
         # With prices only, "organic" just means the market price moved too, which a short pump also does.
         # So these signs are not switched off by that label.
         moved, mid, off = m.get("price_moved_days_30d"), m.get("typical_listing_vs_fair"), m.get("off_30d_high")
+        if mid is not None:                                     # the same rule for the typical listing
+            mu = m.get("listing_gap_usual")
+            mid = (1 + mid) / (1 + max(mu, 0.0)) - 1 if mu is not None else None
         if runup is not None and runup >= 0.4 and moved is not None and moved <= 5:
             add(15, f"up {runup:.0%} in 30 days while the market price moved on only {moved} days")
         if spike is not None and mid is not None and mid >= 0.4:

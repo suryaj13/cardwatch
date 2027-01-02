@@ -112,8 +112,15 @@ def find_spikes(daily, sales, calendar, dates, game_of=None):
         if "price_only" in g.columns and g["price_only"].iloc[0]:
             d["price_only"], d["market"] = True, g["market"].to_numpy(float)
         base = g["clean_price"].shift(1).rolling(LOOKBACK, min_periods=14).median().to_numpy()
-        shown = np.fmax(d["naive_price"], d["low_ask"])
-        d["trigger"] = np.where(np.nan_to_num(d["naive_price"]) >= np.nan_to_num(d["low_ask"]), "sales", "asks")
+        ask = d["low_ask"]
+        if d.get("price_only"):
+            # A thin asset's cheapest listing always sits well above its last sale. Divide out its own usual
+            # gap (the median over the 60 days before), so only a listing price that breaks from its normal counts.
+            with np.errstate(divide="ignore", invalid="ignore"):
+                usual = (g["low_ask"] / g["clean_price"]).replace([np.inf, -np.inf], np.nan).shift(1).rolling(60, min_periods=10).median().to_numpy()
+            ask = np.where(usual == usual, ask / np.maximum(usual, 1.0), np.nan)
+        shown = np.fmax(d["naive_price"], ask)
+        d["trigger"] = np.where(np.nan_to_num(d["naive_price"]) >= np.nan_to_num(ask), "sales", "asks")
         last, armed = -10**9, True
         for i in range(len(shown)):
             ratio = shown[i] / base[i] if base[i] == base[i] and base[i] > 0 else np.nan
