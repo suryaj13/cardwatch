@@ -1,15 +1,24 @@
 # Sources the daily build reads (see .github/workflows/real-data.yml). A source that fails is skipped and reported.
 # Credentials come from repository secrets, never from this file. Reddit is off until its API access is approved.
 
-[youtube]                  # YOUTUBE_API_KEY; each search costs 100 of the 10,000 free units a day
+[youtube]                  # YOUTUBE_API_KEY; each search costs 100 of the 10,000 free units a day (15 searches = 1,500)
 max_results = 25
 queries = [
   { q = "one piece card game market", game = "one_piece" },
   { q = "one piece tcg investing", game = "one_piece" },
+  { q = "one piece tcg alt art prices", game = "one_piece" },
+  { q = "one piece tcg booster box prices", game = "one_piece" },
+  { q = "one piece card price spike", game = "one_piece" },
   { q = "pokemon tcg investing", game = "pokemon" },
   { q = "pokemon card market update", game = "pokemon" },
+  { q = "pokemon cards going up in value", game = "pokemon" },
+  { q = "pokemon booster box prices sealed", game = "pokemon" },
+  { q = "pokemon alt art special illustration rare prices", game = "pokemon" },
   { q = "mtg finance", game = "magic" },
   { q = "magic the gathering price spikes", game = "magic" },
+  { q = "mtg cards to buy now", game = "magic" },
+  { q = "mtg collector booster box prices", game = "magic" },
+  { q = "mtg commander staples price", game = "magic" },
 ]
 
 [rss]                      # public feeds the sites publish themselves
@@ -18,6 +27,11 @@ feeds = [
   { name = "mtggoldfish", url = "https://www.mtggoldfish.com/feed", game = "magic" },
   { name = "onepiecetopdecks", url = "https://onepiecetopdecks.com/feed/", game = "one_piece" },
 ]
+
+[wikipedia]                # page views for the characters behind the most-printed cards; official Wikimedia API, no key
+max_subjects = 80
+days = 90
+min_daily_views = 200
 
 [trends]                   # Google Trends via pytrends: unofficial and rate-limited, so it may be skipped on some days
 max_cards = 25

@@ -29,10 +29,10 @@ Rule for every source: only a feed or API the site offers, checked against its t
 
 | Source | What it adds | Covers | Status |
 |---|---|---|---|
-| Better name matching | Links posts that say "Luffy alt art" instead of the full product name. Biggest win: it lifts every source at once. | all | to build |
-| More YouTube searches | Search by set name and by top cards, not just "market" phrases. Uses quota already available. | all | config change |
-| Forum feeds (Discourse) | Collector discussion. Discourse forums publish `latest.rss` and `posts.rss`; Elite Fourum (Pokémon collecting) runs on Discourse. | Pokémon first | confirm feed and terms |
-| Wikipedia pageviews | Daily attention per character or set (Charizard, Monkey D. Luffy). Official Wikimedia API, free, no key. | character and set level | to build |
+| Better name matching | Links posts that say "Luffy alt art" instead of the full product name, and talk about a set to its boxes and packs. | all | done |
+| More YouTube searches | Search by set name and by top cards, not just "market" phrases. Uses quota already available. | all | done (15 searches a day) |
+| Forum feeds (Discourse) | Collector discussion. Discourse forums publish `latest.rss` and `posts.rss`; Elite Fourum (Pokémon collecting) runs on Discourse. | Pokémon first | on hold: Elite Fourum asks agents not to systematically crawl it, so ask its admins first |
+| Wikipedia pageviews | Daily attention per character or set (Charizard, Monkey D. Luffy). Official Wikimedia API, free, no key. | character level | done (top 80 characters) |
 | More site feeds | Hobby news and finance blogs, podcasts. Each is one config line once the feed is confirmed. | all, sports included | find and confirm feeds |
 | Google News search feeds | News mentions per card or set name. | all | confirm feed and terms |
 

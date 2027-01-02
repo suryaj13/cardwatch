@@ -28,6 +28,28 @@ from .score import normalize_cards
 
 POST_COLS = ["source", "post_id", "date", "author", "text", "game", "url", "engagement"]
 MAX_SHARED = 6            # a name matching more cards than this is too ambiguous to use
+MAX_SHARED_SHORT = 12     # the same limit for a short name (the part before the brackets), after narrowing by set and version
+# How people write a version, and the words the catalog uses for it.
+VARIANT_WORDS = {"alt art": "alternate art", "alt arts": "alternate art", "aa": "alternate art", "alternate art": "alternate art",
+                 "full art": "full art", "fa": "full art", "sp": "sp", "manga": "manga", "manga art": "manga", "parallel": "parallel",
+                 "borderless": "borderless", "showcase": "showcase", "extended art": "extended art", "serialized": "serialized",
+                 "sir": "special illustration rare", "special illustration rare": "special illustration rare",
+                 "ir": "illustration rare", "illustration rare": "illustration rare", "secret rare": "secret", "secret": "secret",
+                 "gold": "gold", "rainbow": "rainbow", "treasure rare": "treasure rare", "tr": "treasure rare", "foil": "foil"}
+# Words that end a sealed product's name; what is left is the set's name.
+SEALED_TAIL = re.compile(r"\s*[-:]?\s*(collector |play |set |draft |bundle |gift )?(booster|boosters|booster box|booster pack|booster display|"
+                         r"booster bundle|booster box case|booster case|display|display case|elite trainer box|elite trainer box case|"
+                         r"bundle|case|box|pack)( case)?$")
+
+
+def short_name(name):
+    """'Monkey.D.Luffy (119) (Alternate Art)' -> 'monkey d luffy': what people actually type."""
+    return _norm(re.sub(r"\s*[\(\[].*$", "", str(name or "")).split(" - ")[0])
+
+
+def _safe_short(name):
+    toks = name.split()
+    return len(toks) >= 2 or (len(toks) == 1 and len(toks[0]) >= 7)
 
 # Hobby-specific tone words. Generic sentiment models misread card slang ("sick", "broken", "fire").
 POSITIVE = ["love", "amazing", "great", "underrated", "undervalued", "must have", "staple", "strong", "broken", "busted",
@@ -91,14 +113,21 @@ class CardIndex:
 
     def __init__(self, cards):
         c = normalize_cards(cards)
-        self.by_first = {}
+        self.by_first, self.short = {}, {}
         for r in c.itertuples():
             name = _norm(r.name)
             toks = name.split()
             if not toks or (len(toks) == 1 and len(toks[0]) <= 3):
                 continue                       # too short to match safely
-            self.by_first.setdefault(toks[0], {}).setdefault(name, []).append(
-                (r.card_id, r.game_key, _norm(r.set_code), _norm(r.variant)))
+            extra = _norm(" ".join(re.findall(r"[\(\[]([^\)\]]*)[\)\]]", str(r.name))))      # what the brackets say
+            cand = (r.card_id, r.game_key, _norm(r.set_code), _norm(r.variant), extra)
+            self.by_first.setdefault(toks[0], {}).setdefault(name, []).append(cand)
+            # Also under the short name people type. Sealed product: under its set's name, so talk about a set
+            # reaches its boxes and packs.
+            sealed = getattr(r, "product_type", "single") != "single"
+            short = SEALED_TAIL.sub("", name).strip() if sealed else short_name(r.name)
+            if short and short != name and (len(short.split()) >= 2 if sealed else _safe_short(short)):
+                self.short.setdefault(short.split()[0], {}).setdefault(short, []).append(cand)
 
     def find(self, text, game=None):
         t = _norm(text)
@@ -119,6 +148,19 @@ class CardIndex:
                 if 0 < len(c) <= MAX_SHARED:
                     for x in c:
                         out[x[0]] = len(c) > 1
+        said = {full for words, full in VARIANT_WORDS.items() if f" {words} " in padded}
+        for i, tok in enumerate(toks):                       # short names: only where the full name found nothing
+            for name, cands in self.short.get(tok, {}).items():
+                n = len(name.split())
+                if " ".join(toks[i:i + n]) != name:
+                    continue
+                c = [x for x in cands if not gk or gk == "default" or x[1] == gk] or ([] if gk and gk != "default" else cands)
+                c = [x for x in c if x[2] and f" {x[2]} " in padded] or c
+                if said:                                     # "alt art", "SP": keep the printings whose brackets say so
+                    c = [x for x in c if any(v in f" {x[4]} " or v in f" {x[3]} " for v in said)] or c
+                if 0 < len(c) <= MAX_SHARED_SHORT:
+                    for x in c:
+                        out.setdefault(x[0], True if len(c) > 1 else False)
         return out                              # {card_id: shared_with_other_printings}
 
 
@@ -284,7 +326,60 @@ class TrendsSource:
         return pd.DataFrame(rows, columns=["card_id", "date", "search_interest"])
 
 
-SOURCES = {"csv": CSVSource, "rss": RSSSource, "reddit": RedditSource, "youtube": YouTubeSource, "trends": TrendsSource}
+class WikipediaSource:
+    """Daily Wikipedia page views for the characters behind the most-printed cards, through the official Wikimedia
+    pageviews API (free, no key). A character with its own article gets a 0..100 attention series, and every tracked
+    single of that character carries it as search interest. Cards that also have Google Trends data keep that."""
+    name = "wikipedia"
+    is_series = True
+    API = "https://wikimedia.org/api/rest_v1/metrics/pageviews/per-article/en.wikipedia/all-access/user"
+    SUFFIX = re.compile(r"\s+(v|vmax|vstar|ex|gx|v-union|lv\.? ?x|break|prime|star)$", re.I)
+
+    def __init__(self, max_subjects=60, days=90, min_daily_views=200, pause=0.2, session=None, **_):
+        self.max_subjects, self.days, self.min_views, self.pause, self.session = max_subjects, days, min_daily_views, pause, session
+
+    @classmethod
+    def title(cls, subject):
+        """'Monkey.D.Luffy' -> 'Monkey D. Luffy', 'Umbreon V' -> 'Umbreon'."""
+        t = re.sub(r"(?<=\w\w)\.(?=\w)", " ", str(subject)).strip()      # Monkey.D -> Monkey D
+        t = re.sub(r"\b(\w)\.(?=\w)", r"\1. ", t)                       # D.Luffy -> D. Luffy
+        t = cls.SUFFIX.sub("", t)
+        t = re.sub(r"\s+[XY]$", "", t)                                    # Mega Charizard X
+        t = re.sub(r"^(mega|dark|shining|radiant|team rocket's|hisuian|galarian|alolan|paldean) ", "", t, flags=re.I)
+        return re.sub(r"\s+", " ", t).strip()
+
+    def fetch_series(self, cards, since):
+        import time
+        from urllib.parse import quote
+        session = self.session
+        if session is None:
+            import requests
+            session = requests.Session()
+        c = normalize_cards(cards)
+        c = c[(c.get("product_type", "single") == "single") & (c["subject"].astype(str) != "")]
+        c = c.assign(title=c["subject"].map(self.title))
+        c = c[c["title"].str.len() >= 4]
+        top = c.groupby("title")["card_id"].nunique().sort_values(ascending=False).head(self.max_subjects).index
+        end = pd.Timestamp.now(tz="UTC").normalize().tz_localize(None) - pd.Timedelta(days=1)
+        start = min(pd.Timestamp(since), end - pd.Timedelta(days=self.days))
+        rows = []
+        for title in top:
+            url = f"{self.API}/{quote(title.replace(' ', '_'), safe='')}/daily/{start:%Y%m%d}/{end:%Y%m%d}"
+            r = session.get(url, timeout=30, headers={"User-Agent": "cardwatch/0.1 (+https://github.com/suryaj13/cardwatch)"})
+            time.sleep(self.pause)
+            if r.status_code != 200:                           # no article under that name
+                continue
+            items = r.json().get("items") or []
+            views = [(i["timestamp"][:8], float(i["views"])) for i in items]
+            if not views or sum(v for _, v in views) / len(views) < self.min_views:
+                continue                                       # a redirect or a stub: too quiet to mean anything
+            peak = max(v for _, v in views) or 1.0
+            for cid in c.loc[c["title"] == title, "card_id"]:
+                rows += [(cid, f"{d[:4]}-{d[4:6]}-{d[6:]}", round(100 * v / peak, 1)) for d, v in views]
+        return pd.DataFrame(rows, columns=["card_id", "date", "search_interest"])
+
+
+SOURCES = {"wikipedia": WikipediaSource, "csv": CSVSource, "rss": RSSSource, "reddit": RedditSource, "youtube": YouTubeSource, "trends": TrendsSource}
 
 
 def collect(config, cards, since, scorer=tone_of, sources=None):
