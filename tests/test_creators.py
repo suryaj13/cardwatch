@@ -37,7 +37,7 @@ class FakeTube:
                 return {"items": [{"id": "UC_hype", "snippet": {"title": "Hype Zone"}, "contentDetails": {"relatedPlaylists": {"uploads": "UU_hype"}}}]}
             return {"items": []}
         if path == "search" and params.get("type") == "channel":
-            return {"items": [{"id": {"channelId": "UC_hype"}}]} if params["q"] == "Hype Zone" else {"items": []}
+            return {"items": [{"id": {"channelId": "UC_hype"}, "snippet": {"title": "Hype Zone"}}]} if params["q"] == "Hype Zone" else {"items": []}
         if path == "playlistItems":
             return {"items": [{"contentDetails": {"videoId": v, "videoPublishedAt": day(back) + "T10:00:00Z"},
                                "snippet": {"title": t, "description": d, "publishedAt": day(back) + "T10:00:00Z"}}
@@ -173,3 +173,33 @@ def test_naming_assets_at_random_earns_no_verdict():
         verdicts.append(s["verdict"]); excess.append(s["mean_excess"]); beat.append(s["beat_market"])
     assert sum(v != "no clear edge either way" for v in verdicts) <= 2          # the odd false alarm, not a habit
     assert abs(np.mean(excess)) < 0.01 and abs(np.mean(beat) - 0.5) < 0.05
+
+
+def test_a_name_search_must_return_the_channel_that_was_asked_for(tmp_path):
+    from cardquant.sentiment import same_channel
+    assert same_channel("CollectPokemon", "Collect Pokemon") and same_channel("SlabStox", "SlabStox Sports Cards")
+    assert same_channel("Legend Collects", "Deus Legend Collects") and same_channel("Daily Dose of One Piece TCG", "Daily Dose Of TCG")
+    assert not same_channel("MTG Fast Finance", "Caleb Hammer") and not same_channel("Alpha Investments", "Alpha Gaming")
+
+    class Wrong(FakeTube):
+        def __call__(self, path, params):
+            if path == "search" and params.get("type") == "channel":
+                return {"items": [{"id": {"channelId": "UC_hype"}, "snippet": {"title": "Somebody Else"}}]}
+            return super().__call__(path, params)
+    src = YouTubeSource(channels=[{"name": "Hype Zone", "game": ""}], cache=str(tmp_path / "ch.json"), get=Wrong())
+    src.fetch(day(14))
+    assert src.details == [{"name": "Hype Zone", "ok": False, "error": "channel not found"}]
+
+
+def test_a_channel_that_is_dropped_or_was_the_wrong_one_is_forgotten(tmp_path):
+    cache = tmp_path / "ch.json"
+    cache.write_text(json.dumps({"MTG Fast Finance": {"id": "UC_wrong", "title": "Caleb Hammer", "uploads": "UU_wrong"},
+                                 "Old Channel": {"id": "UC_old", "title": "Old Channel", "uploads": "UU_old"},
+                                 "@good": {"id": "UC_good", "title": "Good Calls TV", "uploads": "UU_good"}, "_transcribed": []}))
+    tube = FakeTube()
+    src = YouTubeSource(channels=[{"name": "Good Calls", "handle": "@good", "game": "one_piece"}, {"name": "MTG Fast Finance", "game": "magic"}],
+                        cache=str(cache), get=tube)
+    src.fetch(day(14))
+    assert sorted(src.retired) == sorted([channel_key("UC_wrong"), channel_key("UC_old")])
+    assert set(json.loads(cache.read_text())) == {"@good", "_transcribed"}      # the wrong match is not kept
+    assert {d["name"]: d["ok"] for d in src.details} == {"Good Calls": True, "MTG Fast Finance": False}

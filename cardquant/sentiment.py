@@ -289,6 +289,18 @@ def _transcript(video_id, limit=20000):
         return ""
 
 
+def same_channel(wanted, title):
+    """Is the channel a name search returned the one that was asked for? 'CollectPokemon' is 'Collect Pokemon' and
+    'SlabStox' is 'SlabStox Sports Cards', but 'MTG Fast Finance' is not 'Caleb Hammer'."""
+    a, b = _norm(wanted), _norm(title)
+    if not a or not b:
+        return False
+    if a.replace(" ", "") in b.replace(" ", "") or b.replace(" ", "") in a.replace(" ", ""):
+        return True
+    ta, tb = set(a.split()), set(b.split())
+    return len(ta & tb) / len(ta) >= 0.6
+
+
 class YouTubeSource:
     """YouTube Data API v3 (free key), two ways in:
 
@@ -298,7 +310,9 @@ class YouTubeSource:
               know it; with only a name the channel is looked up once (100 units) and remembered in `cache`.
               A blank game means the channel covers several games, so a card of any game can match.
     transcripts = true also reads what is said in each new video (see _transcript); off by default.
-    After fetch(), .details lists the channels that were followed, for the creator track record (creators.py)."""
+    After fetch(), .details lists the channels that were followed, for the creator track record (creators.py), and
+    .retired holds the keys of channels that were followed before and are not any more (removed from the list, or
+    found to be the wrong channel), so their stored posts can be dropped."""
     name = "youtube"
     API = "https://www.googleapis.com/youtube/v3"
 
@@ -307,7 +321,7 @@ class YouTubeSource:
                  get=None, transcript=None, **_):
         self.queries, self.channels, self.max_results, self.key_env = queries or [], channels or [], max_results, key_env
         self.channel_days, self.max_videos, self.transcripts, self.max_transcripts = channel_days, max_videos, transcripts, max_transcripts
-        self.cache, self._get, self._transcript, self.details = cache, get, transcript or _transcript, None
+        self.cache, self._get, self._transcript, self.details, self.retired = cache, get, transcript or _transcript, None, []
 
     def _call(self, path, **params):
         if self._get:                                                # tests pass a stand-in
@@ -334,7 +348,8 @@ class YouTubeSource:
         elif ch.get("handle"):
             items = self._call("channels", part="snippet,contentDetails", forHandle=ch["handle"]).get("items", [])
         else:
-            found = self._call("search", part="snippet", type="channel", q=ch["name"], maxResults=1).get("items", [])
+            found = self._call("search", part="snippet", type="channel", q=ch["name"], maxResults=5).get("items", [])
+            found = [f for f in found if same_channel(ch["name"], f["snippet"].get("title", ""))]       # a search returns its best guess, not a match
             items = self._call("channels", part="snippet,contentDetails", id=found[0]["id"]["channelId"]).get("items", []) if found else []
         if not items:
             return None
@@ -364,6 +379,11 @@ class YouTubeSource:
         cache = Path(self.cache) if self.cache else None
         known = json.loads(cache.read_text()) if cache and cache.exists() else {}
         seen = set(known.pop("_transcribed", []))
+        wanted = {ch.get("id") or ch.get("handle") or ch["name"]: ch for ch in self.channels}
+        for want in list(known):                                     # no longer listed, or a name search that picked the wrong channel
+            ch = wanted.get(want)
+            if ch is None or (not ch.get("id") and not ch.get("handle") and not same_channel(ch["name"], known[want].get("title", ""))):
+                self.retired.append(channel_key(known.pop(want)["id"]))
         start = min(pd.Timestamp(since), pd.Timestamp.now().normalize() - pd.Timedelta(days=self.channel_days)).strftime("%Y-%m-%d")
         rows, details, budget = [], [], self.max_transcripts
         for ch in self.channels:
@@ -515,7 +535,8 @@ def collect(config, cards, since, scorer=tone_of, sources=None):
                 df = src.fetch(since)
                 posts.append(df)
                 report.append({"source": name, "ok": True, "rows": int(len(df)), "kind": "posts",
-                               **({"details": src.details} if getattr(src, "details", None) else {})})
+                               **({"details": src.details} if getattr(src, "details", None) else {}),
+                               **({"retired": src.retired} if getattr(src, "retired", None) else {})})
         except Exception as e:                                       # one bad source must not sink the run
             report.append({"source": name, "ok": False, "error": f"{type(e).__name__}: {e}"})
     raw = pd.concat(posts, ignore_index=True) if posts else pd.DataFrame(columns=POST_COLS)
