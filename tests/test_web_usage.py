@@ -6,7 +6,7 @@ import shutil
 import subprocess
 from pathlib import Path
 import pytest
-from cardwatch.api import WEB
+from cardquant.api import WEB
 
 NODE = shutil.which("node")
 pytestmark = pytest.mark.skipif(NODE is None, reason="needs node to run the page's usage code")

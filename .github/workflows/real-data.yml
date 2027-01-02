@@ -43,7 +43,7 @@ jobs:
           fi
 
       - name: Sync from TCGCSV (first run downloads about 120 past days, later runs add one)
-        run: cardwatch tcgcsv --data data/tcgcsv --db market.db
+        run: cardquant tcgcsv --data data/tcgcsv --db market.db
 
       # What people are saying: YouTube, public feeds and search interest. Post text is not kept, only counts, tone and links.
       # Earlier days are carried in data/sentiment so chatter can be compared over time. This step cannot fail the build.
@@ -56,7 +56,7 @@ jobs:
         run: |
           python - <<'PY'
           import pandas as pd, pathlib
-          from cardwatch import store
+          from cardquant import store
           con = store.connect("market.db")
           for t in ("posts", "search_interest"):
               f = pathlib.Path(f"data/sentiment/{t}.csv.gz")
@@ -64,10 +64,10 @@ jobs:
                   store.save(con, t, pd.read_csv(f, dtype={"card_id": str, "post_id": str}))
           con.close()
           PY
-          cardwatch sentiment --db market.db --config sentiment.toml --since "$(date -u -d '14 days ago' +%F)"
+          cardquant sentiment --db market.db --config sentiment.toml --since "$(date -u -d '14 days ago' +%F)"
           python - <<'PY'
           import pathlib
-          from cardwatch import store
+          from cardquant import store
           con = store.connect("market.db"); out = pathlib.Path("data/sentiment"); out.mkdir(parents=True, exist_ok=True)
           for t in ("posts", "search_interest"):
               if store.has(con, t):
@@ -91,11 +91,11 @@ jobs:
 
       - name: Score and backtest
         run: |
-          cardwatch run --db market.db
-          cardwatch backtest --db market.db
+          cardquant run --db market.db
+          cardquant backtest --db market.db
 
       - name: Build the site
-        run: cardwatch export-ui site --db market.db
+        run: cardquant export-ui site --db market.db
 
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3

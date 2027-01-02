@@ -20,7 +20,7 @@ Optional files (the matching score parts are skipped when absent):
   sentiment.csv  card_id, date, mentions, unique_authors   (optional: tone -1..+1, manip_mentions)
   sentiment_sources.csv  card_id, date, source, mentions, unique_authors, tone   (the same, split by source)
   search_interest.csv    card_id, date, search_interest    (0..100, e.g. Google Trends)
-                 `cardwatch sentiment` builds these three from live sources; see sentiment.py
+                 `cardquant sentiment` builds these three from live sources; see sentiment.py
   population.csv card_id, date, graded_total          (graded copies in existence, from population reports)
   play.csv       card_id, date, deck_share            (0..1 share of top decks running the card)
   calendar.csv   card_id, date, kind, probability, note   (kind = reprint|ban|rotation|catalyst)

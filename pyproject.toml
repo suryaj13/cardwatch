@@ -3,7 +3,7 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "cardwatch"
+name = "cardquant"
 version = "0.1.0"
 description = "Clean prices, cost-to-move, spike labels and stability scores for trading-card markets"
 requires-python = ">=3.10"
@@ -16,10 +16,10 @@ sentiment-ml = ["transformers", "torch"]
 data = ["requests", "py7zr"]
 
 [project.scripts]
-cardwatch = "cardwatch.cli:main"
+cardquant = "cardquant.cli:main"
 
 [tool.setuptools]
-packages = ["cardwatch"]
+packages = ["cardquant"]
 
 [tool.setuptools.package-data]
-cardwatch = ["web/*.html"]
+cardquant = ["web/*.html"]

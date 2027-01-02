@@ -1,5 +1,5 @@
 -- Usage counts for the site: how many people use it, how many come back, and where they came from.
--- One table, card_events. The page (cardwatch/web/index.html, the `usage` block) adds a row for a visit and for
+-- One table, card_events. The page (cardquant/web/index.html, the `usage` block) adds a row for a visit and for
 -- each thing done. The site can add rows and nothing else: it cannot read, change or delete them.
 -- Run this in the Supabase SQL editor (safe to run again after an update). The project's URL and publishable
 -- key go in USAGE_DB at the top of the `usage` block.

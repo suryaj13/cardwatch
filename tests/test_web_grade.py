@@ -1,16 +1,16 @@
-"""The saved page (docs/, `cardwatch export-ui`) grades collections in the browser with a JavaScript port of
+"""The saved page (docs/, `cardquant export-ui`) grades collections in the browser with a JavaScript port of
 portfolio.py that lives in web/index.html. These tests run both on the same collections and compare the reports."""
 import json
 import math
 import shutil
 import subprocess
 import pytest
-from cardwatch import store
-from cardwatch.api import WEB
-from cardwatch.export import export_snapshot
-from cardwatch.pipeline import run_db
-from cardwatch.portfolio import grade_csv
-from cardwatch.simulate import simulate
+from cardquant import store
+from cardquant.api import WEB
+from cardquant.export import export_snapshot
+from cardquant.pipeline import run_db
+from cardquant.portfolio import grade_csv
+from cardquant.simulate import simulate
 
 NODE = shutil.which("node")
 pytestmark = pytest.mark.skipif(NODE is None, reason="needs node to run the page's grading code")

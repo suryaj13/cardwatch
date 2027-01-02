@@ -1,6 +1,6 @@
 """Read-only JSON API over the computed tables. This is what a UI talks to.
 
-  GET /                                the web app (cardwatch/web/index.html)
+  GET /                                the web app (cardquant/web/index.html)
   GET /health
   GET /games                           the games in the data, with card counts and each game's profile
   GET /filters?game=                   values available for the set, rarity, subject and variant filters
@@ -116,7 +116,7 @@ WEB = Path(__file__).parent / "web"
 
 
 def create_app(db_path):
-    app = FastAPI(title="cardwatch", version="0.1.0")
+    app = FastAPI(title="cardquant", version="0.1.0")
     app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["GET", "POST", "PUT", "DELETE"], allow_headers=["*"])
 
     def con():
@@ -325,7 +325,7 @@ def create_app(db_path):
         finally:
             c.close()
         if bt is None:
-            raise HTTPException(503, "no backtest yet; run `cardwatch backtest --db ...`")
+            raise HTTPException(503, "no backtest yet; run `cardquant backtest --db ...`")
         return bt["trading"]
 
     @app.get("/trades")
@@ -360,7 +360,7 @@ def create_app(db_path):
         finally:
             c.close()
         if res is None:
-            raise HTTPException(503, "no backtest yet; run `cardwatch backtest --db ...`")
+            raise HTTPException(503, "no backtest yet; run `cardquant backtest --db ...`")
         return res
 
     @app.get("/cards/{card_id}/backtest")

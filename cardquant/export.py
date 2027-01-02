@@ -1,6 +1,6 @@
 """Save the web app with a frozen copy of the data, so it can be opened or hosted without the server.
 
-    cardwatch export-ui out_dir --db market.db
+    cardquant export-ui out_dir --db market.db
 
 Writes out_dir/index.html, out_dir/snapshot.json (the lists) and out_dir/a/<asset id>.json (one small file per
 asset, loaded when someone opens it). The page reads snapshot.json when it finds one next to it.

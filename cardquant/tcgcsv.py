@@ -1,6 +1,6 @@
 """Real cards and sealed product from TCGCSV (https://tcgcsv.com), a free daily mirror of TCGplayer's catalog and prices.
 
-    cardwatch tcgcsv --data data/tcgcsv --db market.db --games magic,pokemon,one_piece --top 1000
+    cardquant tcgcsv --data data/tcgcsv --db market.db --games magic,pokemon,one_piece --top 1000
 
 What it brings in, per product and printing: the real name, set, rarity, card number, the TCGplayer product page,
 the product picture, and three prices a day: market (follows recent sales), low (cheapest listing, any condition)
@@ -26,7 +26,7 @@ from pathlib import Path
 import pandas as pd
 
 BASE = "https://tcgcsv.com"
-USER_AGENT = "cardwatch/0.1 (+https://github.com/suryaj13/cardwatch)"
+USER_AGENT = "cardquant/0.1 (+https://github.com/suryaj13/cardquant)"
 ARCHIVE_START = date(2024, 2, 8)
 GAMES = {       # our key -> (TCGplayer category names to look for, label shown in the app)
     "magic": (("magic", "magic: the gathering"), "Magic: The Gathering"),

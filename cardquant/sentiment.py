@@ -199,7 +199,7 @@ class RedditSource:
     name = "reddit"
 
     def __init__(self, subreddits, limit=200, comments=20, client_id_env="REDDIT_CLIENT_ID",
-                 client_secret_env="REDDIT_CLIENT_SECRET", user_agent="cardwatch research (non-commercial)", **_):
+                 client_secret_env="REDDIT_CLIENT_SECRET", user_agent="cardquant research (non-commercial)", **_):
         self.subreddits, self.limit, self.comments = subreddits, limit, comments
         self.id_env, self.secret_env, self.agent = client_id_env, client_secret_env, user_agent
 

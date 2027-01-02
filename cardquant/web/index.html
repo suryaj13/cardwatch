@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>cardwatch</title>
-<meta name="claude:search" content="cardwatch is a research desk for collectible assets: trading card singles, sealed packs and boxes, and sports cards. Screen assets by grade, see which prices look pushed, read the reasons for and against each one, check what the model would buy, grade a collection, and review the backtest. A dense table-and-detail-panel layout in white, ink and cobalt, like a price guide or stock screener.">
+<title>cardquant</title>
+<meta name="claude:search" content="cardquant is a research desk for collectible assets: trading card singles, sealed packs and boxes, and sports cards. Screen assets by grade, see which prices look pushed, read the reasons for and against each one, check what the model would buy, grade a collection, and review the backtest. A dense table-and-detail-panel layout in white, ink and cobalt, like a price guide or stock screener.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&display=swap" rel="stylesheet">
 <style>
@@ -49,7 +49,7 @@ h3{font-weight:650;font-size:.95rem;margin:0 0 6px}
 </style>
 <div class="shell">
   <header class="rail">
-    <div class="brand">cardwatch<small>Is this price real, and is it worth holding?</small></div>
+    <div class="brand">cardquant<small>Is this price real, and is it worth holding?</small></div>
     <nav class="nav" id="nav" aria-label="Sections"></nav>
     <div class="rail-foot" id="railfoot"></div>
   </header>
@@ -185,6 +185,11 @@ dialog.sheet{border-left:1px solid var(--line)}dialog.sheet::backdrop{background
 </style>
 <script>
 "use strict";
+/* The site used to be called cardwatch. Carry over what a browser saved under the old name, once. */
+try { for (const k of ["watch", "portfolio", "collection.csv", "device", "visits", "usage"]) {
+  const v = localStorage.getItem("cardwatch." + k);
+  if (v !== null) { if (localStorage.getItem("cardquant." + k) === null) localStorage.setItem("cardquant." + k, v); localStorage.removeItem("cardwatch." + k); }
+} } catch (e) {}
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
 const has = v => v !== null && v !== undefined && v === v;
@@ -269,7 +274,7 @@ const Usage = (() => {
 })();
 /* usage:end */
 const Track = (() => {
-  const K = {device: "cardwatch.device", visits: "cardwatch.visits", mode: "cardwatch.usage"};
+  const K = {device: "cardquant.device", visits: "cardquant.visits", mode: "cardquant.usage"};
   const get = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
   const put = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
   const configured = !!(USAGE_DB.url && USAGE_DB.key);
@@ -331,7 +336,7 @@ async function boot() {
     S.po = !!S.health.price_only;
   } catch (e) {
     $("#main").innerHTML = `<div class="empty"><h3>No market loaded yet</h3><p>${esc(e.message)}</p>
-      <p>Load data and score it, then reload this page:</p><p><code>cardwatch simulate --db market.db</code> or <code>cardwatch ingest DIR --db market.db</code>, then <code>cardwatch run --db market.db</code></p></div>`;
+      <p>Load data and score it, then reload this page:</p><p><code>cardquant simulate --db market.db</code> or <code>cardquant ingest DIR --db market.db</code>, then <code>cardquant run --db market.db</code></p></div>`;
     return;
   }
   Track.visit();
@@ -383,14 +388,14 @@ const links = (id, cls = "") => (S.byId[id]?.links || []).map(l => `<a class="ex
 const pic = (c, cls) => c?.image ? `<img class="${cls}" src="${esc(cls === "full" ? c.image.url.replace("_200w.", "_in_1000x1000.") : c.image.url)}" alt="${cls === "thumb" ? "" : esc(c.name)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.closest('figure')?.remove();this.remove()">` : "";
 /* Watchlist: kept in this browser only. */
 const watch = new Set();
-try { JSON.parse(localStorage.getItem("cardwatch.watch") || "[]").forEach(x => watch.add(x)); } catch (e) {}
+try { JSON.parse(localStorage.getItem("cardquant.watch") || "[]").forEach(x => watch.add(x)); } catch (e) {}
 const star = id => `<button class="star" data-star="${esc(id)}" aria-pressed="${watch.has(id)}" aria-label="${watch.has(id) ? "Remove from" : "Add to"} watchlist" title="Watchlist">${watch.has(id) ? "★" : "☆"}</button>`;
 document.addEventListener("click", e => {
   const b = e.target.closest("[data-star]"); if (!b) return;
   e.preventDefault(); e.stopPropagation();
   const id = b.dataset.star; watch.has(id) ? watch.delete(id) : watch.add(id);
   Track.track("watch", {card: id, on: watch.has(id), total: watch.size});
-  try { localStorage.setItem("cardwatch.watch", JSON.stringify([...watch])); } catch (err) {}
+  try { localStorage.setItem("cardquant.watch", JSON.stringify([...watch])); } catch (err) {}
   document.querySelectorAll(`[data-star="${CSS.escape(id)}"]`).forEach(x => { x.textContent = watch.has(id) ? "★" : "☆"; x.setAttribute("aria-pressed", watch.has(id)); });
   const w = $("#f-watch"); if (w) w.textContent = `★ Watchlist ${watch.size}`;
 }, true);
@@ -468,7 +473,7 @@ async function vScreen(el) {
       (c.links || []).find(l => l.kind === "listing")?.url || ""].map(q).join(",")));
     Track.track("export", {rows: S.lastRows.length});
     const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([lines.join("\n")], {type: "text/csv"})); a.download = `cardwatch-${S.cards[0]?.asof || "export"}.csv`;
+    a.href = URL.createObjectURL(new Blob([lines.join("\n")], {type: "text/csv"})); a.download = `cardquant-${S.cards[0]?.asof || "export"}.csv`;
     document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   };
   const set = (k, v) => { f[k] = v; f.shown = 60; draw(); };
@@ -520,7 +525,7 @@ async function vBuys(el) {
     <div class="tablewrap"><table><thead><tr><th>Asset</th><th>Bought</th><th>Why</th><th class="num">In</th><th class="num">Out</th><th class="num">Result</th><th>Ended</th></tr></thead><tbody>
     ${trades.slice(0, 80).map(t => `<tr class="row" data-id="${esc(t.card_id)}"><td>${assetBtn(t.card_id, t.name, esc(t.game))}</td><td>${esc(t.entry_date)}</td><td>${t.setups.map(s => esc(words(s))).join(", ")}<div class="sub">${esc(t.why)}</div></td>
       <td class="num">${usd(t.entry_price)}</td><td class="num">${usd(t.exit_price)}</td><td class="num ${t.net_return >= 0 ? "good" : "bad"}">${pct(t.net_return, 1, true)}</td><td>${t.status === "open" ? "still open" : esc(words(t.exit_reason || "")) + `<div class="sub">${t.days_held} days</div>`}</td></tr>`).join("")}</tbody></table></div>`
-    : `<div class="empty">No backtest yet. Run <code>cardwatch backtest --db market.db</code> to see every position the rules would have taken.</div>`) + `<p class="muted" style="margin-top:14px">${esc(pos.note)}</p>`;
+    : `<div class="empty">No backtest yet. Run <code>cardquant backtest --db market.db</code> to see every position the rules would have taken.</div>`) + `<p class="muted" style="margin-top:14px">${esc(pos.note)}</p>`;
 }
 
 /* ---------- callouts ---------- */
@@ -544,7 +549,7 @@ async function vCallouts(el) {
 
 /* grade:start
    Collection grading for the saved-snapshot page, where there is no server to send the CSV to. This is a port of
-   cardwatch/portfolio.py that reads the card rows and the "/portfolio-config" entry of snapshot.json.
+   cardquant/portfolio.py that reads the card rows and the "/portfolio-config" entry of snapshot.json.
    tests/test_web_grade.py runs both on the same collections and fails if they disagree: change them together. */
 const Grade = (() => {
   const norm = s => String(s ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
@@ -750,10 +755,10 @@ if (typeof module !== "undefined") module.exports = Grade;
 
 /* ---------- collection ---------- */
 async function vCollection(el) {
-  let pid = null; try { pid = localStorage.getItem("cardwatch.portfolio"); } catch (e) {}
+  let pid = null; try { pid = localStorage.getItem("cardquant.portfolio"); } catch (e) {}
   const cfg = S.snap && S.snap["/portfolio-config"];   // with it, the saved page grades a collection itself
   let rep = null, mine = false;
-  if (cfg) try { const saved = localStorage.getItem("cardwatch.collection.csv"); if (saved) { rep = Grade.csv(saved, S.cards, cfg); mine = rep.holdings.length > 0; } } catch (e) {}
+  if (cfg) try { const saved = localStorage.getItem("cardquant.collection.csv"); if (saved) { rep = Grade.csv(saved, S.cards, cfg); mine = rep.holdings.length > 0; } } catch (e) {}
   if (!mine) rep = S.snap ? await soft("/portfolios/sample") : pid ? await soft(`/portfolios/${pid}`) : null;
   const sample = () => "Product Name,Set,Game,Quantity,Average Cost Paid\n" + S.cards.filter((c, i) => i % 9 === 4).slice(0, 14)
     .map((c, i) => [c.name, c.set_code, c.game, 1 + i % 4, (c.clean_price * (0.7 + (i % 5) / 10)).toFixed(2)].map(v => /[",\n]/.test(v) ? `"${String(v).replace(/"/g, '""')}"` : v).join(",")).join("\n");
@@ -763,7 +768,7 @@ async function vCollection(el) {
       <div class="buybox" style="margin-bottom:14px"><strong>Export a CSV from your tracker, then drop it in below.</strong>
       <div class="sites">${["Collectr", "TCGplayer app", "ManaBox", "Moxfield", "Dragon Shield", "Deckbox"].map(x => `<span>${x}</span>`).join("")}<span>any CSV with a name and quantity</span></div>
       <p class="muted" style="margin:8px 0 0">Columns are picked up by their headings: card or product name, set or edition, quantity or count, and what you paid if the export has it. ${S.cards.length ? `Matching runs against the ${n0(S.cards.length)} assets tracked here, so cheap bulk will show as not matched.` : ""}</p></div>` +
-      (S.snap && !cfg ? `<div class="notice">This saved snapshot shows a sample collection. Grading your own needs the running app: <code>cardwatch serve --db market.db</code></div>` :
+      (S.snap && !cfg ? `<div class="notice">This saved snapshot shows a sample collection. Grading your own needs the running app: <code>cardquant serve --db market.db</code></div>` :
       (cfg ? `<div class="notice">Your file is graded here in the browser against the scores saved in this page. It is not uploaded anywhere, and it is kept in this browser until you remove it.${S.simulated ? " These scores are a simulated market, so cards from a real collection will not be found in it: use the sample to see how it works." : ""}</div>` : "") +
       `<form class="buybox" id="up" style="margin-bottom:18px"><label class="field">Choose the exported CSV<input type="file" id="c-file" accept=".csv,text/csv"></label>
        <label class="field" style="margin-top:10px">or paste its contents<textarea id="c-text" placeholder="Product Name,Set,Quantity,Average Cost Paid"></textarea></label>
@@ -794,20 +799,20 @@ async function vCollection(el) {
         try { next = Grade.csv(text, S.cards, cfg); } catch (err) { return draw("Could not read that CSV: " + err.message); }
         if (!next.holdings.length) return draw(empty(next));
         rep = next; mine = true; Track.track("collection_import", {holdings: next.holdings.length, unmatched: next.unmatched?.length, grade: next.grade, where: "browser"});
-        try { localStorage.setItem("cardwatch.collection.csv", text); } catch (err) {}
+        try { localStorage.setItem("cardquant.collection.csv", text); } catch (err) {}
         return draw();
       }
       $("#c-go").disabled = true; $("#c-go").textContent = "Grading…";
       try {
         const next = await api(pid ? `/portfolios/${pid}` : "/portfolios", {method: pid ? "PUT" : "POST", body: text});
-        pid = next.portfolio_id; try { localStorage.setItem("cardwatch.portfolio", pid); } catch (err) {}
+        pid = next.portfolio_id; try { localStorage.setItem("cardquant.portfolio", pid); } catch (err) {}
         if (!next.holdings.length) return draw(empty(next));
         rep = next; Track.track("collection_import", {holdings: next.holdings.length, unmatched: next.unmatched?.length, grade: next.grade, where: "server"}); draw();
       } catch (err) { draw(err.message); }
     };
     if ($("#c-del")) $("#c-del").onclick = async () => {
-      if (cfg) { try { localStorage.removeItem("cardwatch.collection.csv"); } catch (e) {} mine = false; rep = await soft("/portfolios/sample"); return draw(); }
-      try { await fetch(`/portfolios/${pid}`, {method: "DELETE"}); localStorage.removeItem("cardwatch.portfolio"); } catch (e) {} pid = null; rep = null; draw(); };
+      if (cfg) { try { localStorage.removeItem("cardquant.collection.csv"); } catch (e) {} mine = false; rep = await soft("/portfolios/sample"); return draw(); }
+      try { await fetch(`/portfolios/${pid}`, {method: "DELETE"}); localStorage.removeItem("cardquant.portfolio"); } catch (e) {} pid = null; rep = null; draw(); };
   };
   draw();
 }
@@ -822,7 +827,7 @@ async function vRecord(el) {
       <div><dt>Labelled manufactured</dt><dd>${m.labelled}</dd></div><div><dt>Of those, gave back half within 30 days</dt><dd>${pct(m.share_gave_back_half)}</dd></div>
       <div><dt>Labelled real demand</dt><dd>${o.labelled}</dd></div><div><dt>Of those, gave back half</dt><dd>${pct(o.share_gave_back_half)}</dd></div></dl>`;
   }
-  if (!bt || bt.detail) { el.innerHTML = h + `<h2>Backtest</h2><div class="empty">No backtest yet. Run <code>cardwatch backtest --db market.db</code>, then reload.</div>`; return; }
+  if (!bt || bt.detail) { el.innerHTML = h + `<h2>Backtest</h2><div class="empty">No backtest yet. Run <code>cardquant backtest --db market.db</code>, then reload.</div>`; return; }
   const worst = Math.max(...bt.bands.map(b => b.mean_drawdown));
   h += `<h2>Does a higher score mean a calmer asset?</h2><p class="lede">${n0(bt.observations)} scores from ${esc(bt.first_date)} to ${esc(bt.last_date)}, sorted into five equal bands. The bar is the average drop over the following ${bt.horizon_days} days.</p>
     <div class="buybox">${bt.bands.map(b => `<div class="barrow" style="grid-template-columns:170px 1fr 150px"><span>Score ${b.score_range[0].toFixed(0)} to ${b.score_range[1].toFixed(0)}</span>${bar(b.mean_drawdown / worst * 100)}<span class="num">${pct(b.mean_drawdown, 1)} drop, ${pct(b.share_manufactured)} pushed</span></div>`).join("")}</div>
