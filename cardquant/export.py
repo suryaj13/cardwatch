@@ -30,7 +30,7 @@ def export_snapshot(db_path, out_dir, sample_holdings=25, seed=1):
     shutil.rmtree(out / "a", ignore_errors=True)
     (out / "a").mkdir()
     snap = {}
-    for path in ("/health", "/games", "/scorecard", "/methodology", "/positions", "/trades", "/callouts", "/backtest", "/setups"):
+    for path in ("/health", "/games", "/scorecard", "/methodology", "/positions", "/trades", "/callouts", "/backtest", "/setups", "/creators"):
         r = c.get(path)
         if r.status_code == 200:
             snap[path] = r.json()

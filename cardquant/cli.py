@@ -210,6 +210,7 @@ def main(argv=None):
             p.add_argument("--apply", action="store_true", help="save accepted weights so the next run uses them")
     p = sub.add_parser("sentiment"); p.add_argument("--db", default="market.db"); p.add_argument("--config", required=True)
     p.add_argument("--since", required=True); p.add_argument("--scorer", default="lexicon", choices=["lexicon", "transformer"])
+    p = sub.add_parser("creators", help="how the assets each followed YouTube channel named did afterwards"); p.add_argument("--db", default="market.db")
     p = sub.add_parser("pump"); p.add_argument("--db", default="market.db"); p.add_argument("--min", type=float, default=35); p.add_argument("--top", type=int, default=20)
     p = sub.add_parser("positions"); p.add_argument("--db", default="market.db")
     p = sub.add_parser("ingest-prices"); p.add_argument("file"); p.add_argument("--db", default="market.db"); p.add_argument("--mtgjson", action="store_true")
@@ -275,12 +276,42 @@ def main(argv=None):
         if len(interest):
             keep = store.load(con, "search_interest") if store.has(con, "search_interest") else interest.iloc[:0]
             store.save(con, "search_interest", pd.concat([keep, interest]).drop_duplicates(["card_id", "date"], keep="last"))
+        followed = [d for r in report for d in r.get("details", [])]
+        if followed:                                 # who was followed, for the creator track record
+            store.save_meta(con, "youtube_channels", followed)
         con.close()
+        for d in followed:
+            print(f"  channel  {d['name']:<28} " + (f"{d['videos']} videos, {d['transcripts']} transcripts read ({d['title']})" if d["ok"] else f"SKIPPED: {d['error']}"))
         for r in report:
             extra = f", {r['linked_to_cards']} mention a card we track" if "linked_to_cards" in r else ""
             print(f"  {r['source']:<8} " + (f"ok: {r['rows']} {r['kind']}{extra}" if r["ok"] else f"SKIPPED: {r['error']}"))
         print(f"{len(linked)} new post-card links; {len(posts)} stored; sentiment covers {sent.card_id.nunique()} cards. "
               "Run `cardquant run` to rescore.")
+    elif a.cmd == "creators":
+        from .creators import report
+        con = store.connect(a.db)
+        chans = store.load_meta(con, "youtube_channels")
+        if not chans or not store.has(con, "posts"):
+            raise SystemExit("no channels followed yet: add [youtube] channels to the sentiment config, then `cardquant sentiment`")
+        r = report(store.load(con, "posts"), store.load(con, "daily"), store.load(con, "cards"), chans,
+                   store.load(con, "scores") if store.has(con, "scores") else None, store.load(con, "signals") if store.has(con, "signals") else None)
+        con.close()
+        pc = lambda v: "   –  " if v is None else f"{v:+6.1%}"
+        print(f"{r['followed']} channels, {r['calls']} calls, {r['price_days']} days of prices. Excess = return minus the same game's average asset; beat = did better than its middle asset.")
+        print(f"{'channel':<30}{'named':>6}  " + "  ".join(f"{h:>3}d: calls  beat    mean" for h in r["horizons"]))
+        for row in r["channels"] + [r["overall"]]:
+            cells = []
+            for h in r["horizons"]:
+                s = row["horizons"][str(h)]
+                cells.append(f"      {s['calls']:>5} {'  – ' if s['beat_market'] is None else format(s['beat_market'], '4.0%')}  {pc(s['mean_excess'])}")
+            print(f"{row['channel'][:29]:<30}{row['assets_named']:>6}  " + "  ".join(cells))
+            v = row["horizons"][str(r["horizons"][1])]["verdict"]
+            print(f"{'':<30}        30 days: {v}" + ("; early rise is given back by 60 days" if row.get("gives_back") else ""))
+        for x in r["not_found"]:
+            print(f"  not followed: {x['name']} ({x['error']})")
+        print(f"\nNamed for the first time in the last {r['fresh_days']} days:")
+        for f in r["fresh"][:20]:
+            print(f"  {f['first_named']}  {f['name'][:44]:<44} {', '.join(f['channels'])[:40]:<40} since {pc(f['change_since_named'])}  {'; '.join(f['notes'])}")
     elif a.cmd == "pump":
         con = store.connect(a.db)
         df = store.query(con, "SELECT g.*, c.name, c.game, s.clean_price, s.grade FROM signals g JOIN cards c USING (card_id) "

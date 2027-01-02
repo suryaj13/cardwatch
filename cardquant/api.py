@@ -363,6 +363,21 @@ def create_app(db_path):
             raise HTTPException(503, "no backtest yet; run `cardquant backtest --db ...`")
         return res
 
+    @app.get("/creators")
+    def creators():
+        """The YouTube channels that are followed, how the assets they named did afterwards, and what they named lately."""
+        from .creators import report
+        c = con()
+        try:
+            chans = store.load_meta(c, "youtube_channels")
+            if not chans or not store.has(c, "posts") or not store.has(c, "daily"):
+                raise HTTPException(503, "no channels followed yet; add [youtube] channels to the sentiment config and run `cardquant sentiment`")
+            return report(store.load(c, "posts"), store.load(c, "daily"), store.load(c, "cards"), chans,
+                          store.load(c, "scores") if store.has(c, "scores") else None,
+                          store.load(c, "signals") if store.has(c, "signals") else None)
+        finally:
+            c.close()
+
     @app.get("/cards/{card_id}/backtest")
     def card_backtest(card_id: str):
         c = con()

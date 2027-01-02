@@ -11,7 +11,7 @@ dependencies = ["numpy", "pandas", "fastapi", "uvicorn"]
 
 [project.optional-dependencies]
 dev = ["pytest", "httpx"]
-sentiment = ["requests", "feedparser", "praw", "pytrends"]
+sentiment = ["requests", "feedparser", "praw", "pytrends", "youtube-transcript-api"]
 sentiment-ml = ["transformers", "torch"]
 data = ["requests", "py7zr"]
 

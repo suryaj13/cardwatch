@@ -198,7 +198,7 @@ const pct = (v, d = 0, sign = false) => { if (!has(v)) return "–"; const t = (
 const n0 = v => !has(v) ? "–" : Math.round(v).toLocaleString("en-US");
 const words = k => String(k).replace(/_/g, " ");
 const SUBS = [["hard_to_move", "Hard to move"], ["demand_is_real", "Real demand"], ["easy_to_sell", "Easy to sell"], ["price_is_steady", "Steady price"]];
-const VIEWS = [["screen", "Screener"], ["movers", "Movers"], ["buys", "Would buy"], ["callouts", "Callouts"], ["collection", "Import collection"], ["record", "Track record"], ["method", "How it scores"]];
+const VIEWS = [["screen", "Screener"], ["movers", "Movers"], ["buys", "Would buy"], ["callouts", "Callouts"], ["creators", "Creator picks"], ["collection", "Import collection"], ["record", "Track record"], ["method", "How it scores"]];
 const TYPE = {single: "Single", pack: "Pack", box: "Box", case: "Case", sealed: "Sealed"};
 
 const S = {snap: null, cards: [], byId: {}, sig: {}, games: [], health: {}, scorecard: null, method: null, simulated: false,
@@ -373,7 +373,7 @@ function draw(v) {
   };
   const m = $("#main");
   m.innerHTML = notice() + `<div id="view"></div>`;
-  ({screen: vScreen, movers: vMovers, buys: vBuys, callouts: vCallouts, collection: vCollection, record: vRecord, method: vMethod})[v]($("#view"))
+  ({screen: vScreen, movers: vMovers, buys: vBuys, callouts: vCallouts, creators: vCreators, collection: vCollection, record: vRecord, method: vMethod})[v]($("#view"))
     ?.catch?.(e => $("#view").innerHTML = `<div class="empty">${esc(e.message)}</div>`);
 }
 const notice = () => S.simulated ? `<div class="notice" role="note"><strong>Simulated market.</strong> Every asset, price and result on this page comes from the built-in simulator, to show how the tool works. None of it describes a real card or box.</div>`
@@ -545,6 +545,30 @@ async function vCallouts(el) {
     try { await navigator.clipboard.writeText(post(rows[+b.dataset.copy])); b.textContent = "Copied"; } catch (err) { b.textContent = "Copy was blocked"; }
     setTimeout(() => b.textContent = "Copy as a post", 1800);
   };
+}
+
+/* ---------- creator picks ---------- */
+async function vCreators(el) {
+  const r = await soft("/creators");
+  const h = `<h1>Creator picks</h1><p class="lede">YouTube channels that talk about card prices and value, and what happened to the assets they named. A call is the first video of a channel that names an asset. Each call is measured against the average asset of the same game over the same days, so a rising market does not flatter anyone, and a channel naming assets at random would score zero.</p>`;
+  if (!r || r.detail || !r.channels) { el.innerHTML = h + `<div class="empty">No channels have been read yet. They are listed in <code>sentiment.toml</code> and read by the daily build, which needs a YouTube API key.</div>`; return; }
+  const H = r.horizons.map(String);
+  const ex = s => !s || !s.calls ? `<span class="muted">–</span>` : `<span class="${s.mean_excess > 0 ? "" : "bad"}">${pct(s.mean_excess, 1, true)}</span><span class="sub"> ${s.calls} calls, ${pct(s.beat_market)} beat the middle asset</span>`;
+  const row = c => `<tr><td>${c.url ? `<a class="ext" href="${esc(c.url)}" target="_blank" rel="noopener noreferrer">${esc(c.channel)}</a>` : `<strong>${esc(c.channel)}</strong>`}${c.title && c.title !== c.channel ? `<span class="sub"><br>${esc(c.title)}</span>` : ""}</td>
+    <td class="num">${n0(c.assets_named)}</td>${H.map(k => `<td>${ex(c.horizons[k])}</td>`).join("")}
+    <td>${esc(c.horizons[H[1]]?.verdict || "")}${c.gives_back ? `<span class="sub"><br>early rise is given back by ${H[H.length - 1]} days</span>` : ""}</td></tr>`;
+  const chip = f => f.pump_label === "pumped" || f.pump_label === "frothy" ? `<span class="pill ${esc(f.pump_label)}">${esc(f.pump_label)}</span>` : "";
+  el.innerHTML = h + `<p class="muted">${r.followed} channels followed, ${n0(r.calls)} calls, ${r.price_days} days of prices. A verdict needs ${r.min_calls} finished calls; before that the row says so.</p>
+    <h2>Track record</h2><div class="tablewrap"><table><thead><tr><th>Channel</th><th class="num">Assets named</th>${H.map(k => `<th>After ${k} days, against its market</th>`).join("")}<th>Reading</th></tr></thead>
+    <tbody>${r.channels.map(row).join("")}${row(r.overall)}</tbody></table></div>
+    ${r.not_found.length ? `<p class="muted">Not read: ${r.not_found.map(x => esc(x.name)).join(", ")}.</p>` : ""}
+    <h2>Named for the first time in the last ${r.fresh_days} days</h2>` +
+    (r.fresh.length ? `<div class="tablewrap"><table><thead><tr><th>Asset</th><th>First named</th><th>By</th><th class="num">Since then</th><th class="num">Score</th><th>Check</th></tr></thead>
+    <tbody>${r.fresh.map(f => `<tr class="row" data-id="${esc(f.card_id)}"><td>${assetBtn(f.card_id, f.name, esc(f.game))}</td><td>${esc(f.first_named)} <a class="ext" href="${esc(f.url)}" target="_blank" rel="noopener noreferrer">video</a></td>
+      <td>${f.channels.map(esc).join(", ")}${f.proven_channels.length ? `<span class="sub"><br>${f.proven_channels.length} with a record of beating the market</span>` : ""}</td>
+      <td class="num">${pct(f.change_since_named, 0, true)}</td><td class="num">${has(f.overall) ? f.overall.toFixed(0) : "–"}</td><td>${chip(f)} ${f.notes.map(esc).join("; ")}</td></tr>`).join("")}</tbody></table></div>`
+      : `<div class="empty">No asset we track was named for the first time in this window.</div>`) +
+    `<p class="muted" style="margin-top:14px">${esc(r.note)}</p>`;
 }
 
 /* grade:start

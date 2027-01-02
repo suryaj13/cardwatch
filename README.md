@@ -157,8 +157,8 @@ tone, and writes daily tables the score already reads.
 | Source | Needs | Notes |
 |---|---|---|
 | `rss` | nothing | Any public RSS or Atom feed: forums, blogs, news. |
-| `youtube` | `YOUTUBE_API_KEY` | Video titles, descriptions and view counts. Searches use API quota. |
-| `reddit` | `REDDIT_CLIENT_ID`, `REDDIT_CLIENT_SECRET` | Official API only, through PRAW. Reddit now requires approved credentials; without them this source is skipped. |
+| `youtube` | `YOUTUBE_API_KEY` | Keyword searches, plus every upload of the channels listed under `channels`: titles, descriptions, view counts, and what is said when captions can be read. |
+| `reddit` | `REDDIT_CLIENT_ID`, `REDDIT_CLIENT_SECRET` | Off. See "Reddit" below. |
 | `trends` | nothing | Google Trends search interest through pytrends: unofficial, slow, breaks sometimes. |
 | `csv` | a file | Posts you gathered yourself, from anywhere. |
 
@@ -174,6 +174,47 @@ tone, and writes daily tables the score already reads.
   are active and how many are rising; hype on one source only, and posts calling a card a buyout or pump,
   both raise the pump score.
 - The live fetchers were written without network access and are untested against the real services.
+
+### Reddit
+
+Reddit is not a source today and is unlikely to become one. Reddit closed self-service API keys in November 2025,
+stopped taking new requests for API access on October 31, 2026, and has said the remaining public API ends in
+March 2027. Logged-out `.json` pages were shut off in May 2026. This project was never approved, so there is no
+allowed way for it to read subreddits, and it does not scrape them. The `reddit` source stays in the code for
+anyone who already holds approved credentials. What stands in for it: the forum feeds under `[rss]`, Google
+Trends, and the YouTube channels below, which is where most card-market talk with a date and a name attached
+happens anyway.
+
+## Creator picks: do the channels call it early?
+
+    cardquant sentiment --db market.db --config sentiment.toml --since 2026-12-01
+    cardquant creators --db market.db
+
+`sentiment.toml` lists YouTube channels picked for talking about prices, value and sealed product in each game.
+Every upload of each channel is read, back 120 days on the first run. For every channel and every asset it has
+named, the first video that names the asset is one call. `creators.py` then measures each call:
+
+- **Forward return** at 7, 30 and 60 days from the clean price on the day of the video.
+- **Against its market:** minus the average asset of the same game over the same days, so a rising market does
+  not flatter anyone. Card returns are lopsided (most assets barely move, a few run), so the average is used,
+  not the median, and the most extreme 1% of moves are capped for the market and the call alike. A channel
+  naming assets at random scores zero; a test checks that.
+- **Per channel:** number of calls, how often they beat the middle asset, median and mean excess, and a t-stat. A
+  verdict needs 10 finished calls and a mean excess of at least 2%; before that the row says "too few calls".
+- **Given back:** a rise at 7 days that is gone by 60 is marked, because that is what a pump looks like.
+- **Named for the first time lately:** assets first named in the last 21 days, who named them, what the price
+  has done since, and the asset's own score and pump label. An asset that is already up 25% or already reads
+  as pumped says so on its row.
+
+The page shows this under "Creator picks" and `GET /creators` serves it.
+
+What it cannot say: it sees that a card was named, not whether the creator said buy or avoid (only the tone of
+the words). A channel that warns about pumps will show as lagging and be right. Card names are matched in text,
+so auto-captions that mishear a name miss it, and a name shared by several printings counts for all of them
+unless the video names the set. YouTube often refuses caption requests from cloud servers; when it does, titles
+and descriptions are still read. The channel list was chosen from public roundups, not from this backtest:
+`cardquant creators` is how a channel earns or loses its place. The live fetchers have not been run against
+YouTube from a machine with network access.
 
 ## Improving the model
 
