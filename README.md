@@ -181,8 +181,8 @@ Reddit is not a source today and is unlikely to become one. Reddit closed self-s
 stopped taking new requests for API access on October 31, 2026, and has said the remaining public API ends in
 March 2027. Logged-out `.json` pages were shut off in May 2026. This project was never approved, so there is no
 allowed way for it to read subreddits, and it does not scrape them. The `reddit` source stays in the code for
-anyone who already holds approved credentials. What stands in for it: the forum feeds under `[rss]`, Google
-Trends, and the YouTube channels below, which is where most card-market talk with a date and a name attached
+anyone who already holds approved credentials. What stands in for it: the site feeds under `[rss]`, Wikipedia
+page views, Google Trends, and the YouTube channels below, which is where most card-market talk with a date and a name attached
 happens anyway.
 
 ## Creator picks: do the channels call it early?

@@ -998,3 +998,41 @@ def test_price_only_model_on_known_events():
     assert flagged["real_move", 5] <= 0.2 and flagged["real_move", 16] <= 0.1
     assert flagged["none", 5] <= 0.02 and flagged["none", 16] <= 0.02
     test_price_only_model_on_known_events.table = flagged
+
+
+# ---------------- sentiment: short names, set names and Wikipedia attention ----------------
+def _named_cards():
+    row = lambda i, name, game, code, subject, kind="single": dict(card_id=i, name=name, game=game, set_code=code, subject=subject,
+                                                                   variant="Foil" if kind == "single" else "Sealed", product_type=kind)
+    return pd.DataFrame([row("a", "Monkey.D.Luffy (119) (Alternate Art)", "One Piece", "OP05", "Monkey.D.Luffy"),
+                         row("b", "Monkey.D.Luffy (119)", "One Piece", "OP05", "Monkey.D.Luffy"),
+                         row("c", "Monkey.D.Luffy (SP)", "One Piece", "OP07", "Monkey.D.Luffy"),
+                         row("e", "Evolving Skies Booster Box", "Pokémon", "EVS", "", "box"),
+                         row("f", "Opt", "Magic: The Gathering", "DOM", "Opt")])
+
+
+def test_posts_link_by_the_name_people_type_not_only_the_catalog_name():
+    from cardquant.sentiment import CardIndex
+    ix = CardIndex(_named_cards())
+    assert ix.find("Monkey D. Luffy alt art is going crazy", "one_piece") == {"a": False}      # the version narrows it
+    assert ix.find("the monkey d luffy from OP07", "one_piece") == {"c": False}                # the set narrows it
+    assert set(ix.find("monkey d luffy prices", "one_piece")) == {"a", "b", "c"}               # shared by all printings
+    assert ix.find("evolving skies is drying up", "pokemon") == {"e": False}                   # set talk reaches its box
+    assert ix.find("I opt to sell", "magic") == {}                                             # too short to trust
+
+
+def test_wikipedia_attention_goes_to_every_single_of_the_character():
+    from cardquant.sentiment import WikipediaSource
+
+    class Resp:
+        def __init__(self, code, items): self.status_code, self._items = code, items
+        def json(self): return {"items": self._items}
+
+    class Session:
+        def get(self, url, **kw):
+            assert "Monkey_D._Luffy" in url or "Opt" in url
+            return Resp(200, [{"timestamp": f"2026122{i}00", "views": 1000 + 500 * i} for i in range(5)]) if "Luffy" in url else Resp(404, [])
+
+    assert WikipediaSource.title("Umbreon V") == "Umbreon" and WikipediaSource.title("Monkey.D.Luffy") == "Monkey D. Luffy"
+    df = WikipediaSource(session=Session(), pause=0).fetch_series(_named_cards(), "2026-12-20")
+    assert set(df.card_id) == {"a", "b", "c"} and df.search_interest.max() == 100.0 and len(df) == 15

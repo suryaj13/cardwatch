@@ -190,7 +190,7 @@ def grade_portfolio(matched, scores, cards, unmatched=()):
             "clean_price": r.clean_price, "value": round(r.value, 2), "weight": round(r.weight, 4),
             "cost": None if r.cost_total != r.cost_total else round(r.cost_total, 2),
             "gain": None if r.cost_total != r.cost_total else round(r.value - r.cost_total, 2),
-            "grade": r.grade, "overall": r.overall, **{k: getattr(r, k) for k in WEIGHTS},
+            "grade": r.grade, "overall": r.overall, **{k: (None if getattr(r, k) != getattr(r, k) else getattr(r, k)) for k in WEIGHTS},   # an empty sub-score stays empty, never NaN
             "event_risk": r.event_risk, "verdict": r.verdict,
             "exit_days": None if not np.isfinite(r.exit_days) else round(float(r.exit_days), 1),
             "reasons_for": r.case["for"][:3], "risks": r.case["against"][:3],
